@@ -30,6 +30,8 @@ foreach ( Languages::post_types() as $f2000tr_slug ) {
 
 // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- read-only status flag after redirect.
 $f2000tr_imported = isset( $_GET['f2000tr_imported'] ) ? absint( wp_unslash( $_GET['f2000tr_imported'] ) ) : null;
+// phpcs:ignore WordPress.Security.NonceVerification.Recommended
+$f2000tr_damaged = ! empty( $_GET['f2000tr_damaged'] );
 ?>
 <div class="wrap f2000tr-page">
 	<h1 class="f2000tr-page__title"><?php esc_html_e( 'Factorial2000 Translator – Експорт та імпорт', 'factorial2000-translator' ); ?></h1>
@@ -43,6 +45,12 @@ $f2000tr_imported = isset( $_GET['f2000tr_imported'] ) ? absint( wp_unslash( $_G
 				printf( esc_html__( 'Готово. Оновлено записів: %d.', 'factorial2000-translator' ), (int) $f2000tr_imported );
 				?>
 			</p>
+		</div>
+	<?php endif; ?>
+
+	<?php if ( $f2000tr_damaged ) : ?>
+		<div class="notice notice-warning">
+			<p><?php esc_html_e( 'Файл пошкоджений: його XML обривається раніше кінця. Імпортовано лише те, що було до місця пошкодження. Експортуйте переклад з програми ще раз і повторіть імпорт — вже збережені записи вдруге не зіпсуються.', 'factorial2000-translator' ); ?></p>
 		</div>
 	<?php endif; ?>
 
@@ -83,7 +91,8 @@ $f2000tr_imported = isset( $_GET['f2000tr_imported'] ) ? absint( wp_unslash( $_G
 											<option value="<?php echo esc_attr( $f2000tr_slug ); ?>"><?php echo esc_html( $f2000tr_label ); ?></option>
 										<?php endforeach; ?>
 									</select>
-									<p class="description"><?php esc_html_e( 'До 500 опублікованих записів: назва, текст і короткий опис.', 'factorial2000-translator' ); ?></p>
+									<p class="description"><?php esc_html_e( 'Усі опубліковані записи: назва, текст і короткий опис (з Rank Math ще SEO-назва, опис і ключові слова). Без обмеження кількості.', 'factorial2000-translator' ); ?></p>
+									<p><label><input type="checkbox" name="compress" value="1"> <?php esc_html_e( 'Стиснути файл (.gz): він у кілька разів менший, імпорт приймає його як є', 'factorial2000-translator' ); ?></label></p>
 								</td>
 							</tr>
 						</table>
@@ -102,8 +111,14 @@ $f2000tr_imported = isset( $_GET['f2000tr_imported'] ) ? absint( wp_unslash( $_G
 							<tr>
 								<th scope="row"><label for="f2000tr-xliff"><?php esc_html_e( 'Файл від перекладача', 'factorial2000-translator' ); ?></label></th>
 								<td>
-									<input type="file" name="f2000tr_xliff" id="f2000tr-xliff" accept=".xlf,.xliff,.xml" required>
-									<p class="description"><?php esc_html_e( 'Формат .xlf (XLIFF). Мова перекладу визначається з файлу.', 'factorial2000-translator' ); ?></p>
+									<input type="file" name="f2000tr_xliff" id="f2000tr-xliff" accept=".xlf,.xliff,.xml,.gz" required>
+									<p class="description"><?php esc_html_e( 'Формат .xlf (XLIFF) або .xlf.gz. Мова перекладу визначається з файлу. Кількість записів не обмежена.', 'factorial2000-translator' ); ?></p>
+									<p class="description">
+										<?php
+										/* translators: %s: maximum upload size, for example 64 MB */
+										printf( esc_html__( 'Обмежує лише сервер: максимальний розмір файлу тут %s. Більший файл стисніть у .gz або попросіть хостинг збільшити upload_max_filesize і post_max_size.', 'factorial2000-translator' ), esc_html( size_format( wp_max_upload_size() ) ) );
+										?>
+									</p>
 								</td>
 							</tr>
 						</table>
