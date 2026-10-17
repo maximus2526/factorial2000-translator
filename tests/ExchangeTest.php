@@ -436,7 +436,8 @@ namespace F2000TR\Tests {
             $this->assertStringContainsString( '<source><![CDATA[%title% buy online]]></source>', $xml );
             $this->assertStringContainsString( 'id="post-9-rank_math_focus_keyword"', $xml );
             $this->assertStringContainsString( '<target><![CDATA[наколінники, захист]]></target>', $xml );
-            $this->assertStringNotContainsString( 'rank_math_description', $xml, 'An empty field has nothing to translate.' );
+            $this->assertStringContainsString( 'id="post-9-rank_math_description"', $xml, 'An empty field is listed too, so it can be filled in.' );
+            $this->assertMatchesRegularExpression( '#id="post-9-rank_math_description".*?<source><!\[CDATA\[\]\]></source>#s', $xml );
         }
 
         public function test_persist_merges_meta_into_the_target_language_and_keeps_the_rest(): void {
