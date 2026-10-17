@@ -23,7 +23,7 @@ Factorial2000 Translator makes a WordPress / WooCommerce site multilingual with 
 * **WooCommerce** — products, attributes and variation labels are translated when WooCommerce is active.
 * **Language tabs** — a tab per language above the editor of posts, pages and products; a tab reloads the screen in that language and the standard title, content and excerpt fields hold its text.
 * **Prom.ua keywords** — with Factorial2000 Catalog Sync active, products get an optional "Ключові запити Prom.ua" field per language. When Catalog Sync imports an offer, its `<keywords>` / `<keywords_ua>` are stored per language automatically. Read them with `f2000tr_get_prom_keywords( $product_id, $lang )` or the `f2000tr_prom_keywords` filter.
-* **Export / import** — download an XLIFF 1.2 file for a translator or agency (memoQ, Trados, Poedit, Smartcat) and import the translated file back.
+* **Export / import** — download an XLIFF 1.2 file for a translator or agency (memoQ, Trados, Poedit, Smartcat) and import the translated file back. With Rank Math active the file also carries each post's SEO title, SEO description and focus keywords (`rank_math_title`, `rank_math_description`, `rank_math_focus_keyword`); keep `%variables%` in the title untouched. More meta keys: filter `f2000tr_exchange_meta_keys`.
 * **Remove translations** — "Експорт та імпорт → Прибрати переклади" first counts, then replaces every tagged value with the main-language text (or the first available language), writing a backup file to `uploads/f2000tr-backups` so the whole run can be undone with one click. Makes it safe to deactivate the plugin.
 
 Translations are stored inline in the same field, one block per language: `[:uk]Привіт[:en]Hello[:]`. This is the same interoperable tag format that WP Multilang and qTranslate use, so content can be moved between these plugins. Factorial2000 Translator is an independent project and is not affiliated with the authors of those plugins.
@@ -57,6 +57,7 @@ Filters: `f2000tr_switcher_flag` (change a language's flag file), `f2000tr_langu
 == Changelog ==
 
 = 1.1.0 =
+* Export/import: Rank Math SEO title, description and focus keywords travel in the XLIFF file next to the post fields.
 * SEO: pages with no text in the current language get `noindex, follow`, a canonical to the main-language page and no hreflang; hreflang lists only languages that exist. Rank Math/Yoast sitemaps list every translated language with `xhtml:link` alternates. Rank Math schema.org output is translated.
 * Speed: the language meta query on every front-end query is now opt-in (it made product lists hundreds of times slower on a 5,000-product catalog).
 * Language switcher with flags: styles `flags` and `popup` (click, hover, keyboard; works without JavaScript), `flags`/`labels` options, bundled SVG flags, safe inside theme headers.
