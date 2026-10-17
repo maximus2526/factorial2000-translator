@@ -12,7 +12,7 @@ Clone straight into the plugins folder and activate it:
 
 ```bash
 cd wp-content/plugins
-git clone https://github.com/maximus2526/wp-multilang-opencode.git factorial2000-translator
+git clone https://github.com/maximus2526/factorial2000-translator.git factorial2000-translator
 ```
 
 Or use **Code → Download ZIP** and upload it in **Plugins → Add New → Upload Plugin**
