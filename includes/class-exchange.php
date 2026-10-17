@@ -348,8 +348,7 @@ class Exchange {
 				if ( class_exists( __NAMESPACE__ . '\\Prom_Keywords' ) && Prom_Keywords::META_KEY === $meta_key && 'product' !== ( isset( $single->post_type ) ? $single->post_type : '' ) ) {
 					continue;
 				}
-				$raw_value = get_post_meta( $post_id, $meta_key, true );
-				$xml      .= $this->build_trans_unit( $post_id, $meta_key, is_string( $raw_value ) ? $raw_value : '', $source_code, $target_code );
+				$xml .= $this->build_trans_unit( $post_id, $meta_key, $this->read_raw_meta( $post_id, $meta_key ), $source_code, $target_code );
 			}
 		}
 
@@ -519,9 +518,10 @@ class Exchange {
 	 * Fold one trans-unit into the pending updates.
 	 *
 	 * Skips units with a broken id, unknown field, missing post, post type
-	 * outside the f2000tr_post_types allowlist, or an empty target. Reads the
-	 * full text of the target, including text inside inline elements (<g>,
-	 * <ph>, <bpt>…), as CAT tools emit.
+	 * outside the f2000tr_post_types allowlist, or nothing to import (empty target
+	 * and empty source). Reads the full text of the target, including text inside
+	 * inline elements (<g>, <ph>, <bpt>…), as CAT tools emit. The source text is
+	 * the file's source language: an edited source is imported too.
 	 *
 	 * @since 1.1.0
 	 * @param array<int, array<string, string>> $grouped       Post ID => field => target text (updated).
@@ -529,10 +529,12 @@ class Exchange {
 	 * @param string                            $text          Text of its <target>.
 	 * @param string[]                          $allowed_types Translatable post types.
 	 * @param string[]                          $meta_keys     Importable meta keys.
+	 * @param array<int, array<string, string>> $sources       Post ID => field => source text (updated).
+	 * @param string                            $source_text   Text of its <source> ('' when the source is not imported).
 	 * @return void
 	 */
-	private function collect_unit( array &$grouped, $unit_id, $text, array $allowed_types, array $meta_keys ) {
-		if ( '' === $text || 1 !== preg_match( self::EXCHANGE_UNIT_PATTERN, $unit_id, $matches ) ) {
+	private function collect_unit( array &$grouped, $unit_id, $text, array $allowed_types, array $meta_keys, array &$sources = array(), $source_text = '' ) {
+		if ( ( '' === $text && '' === trim( (string) $source_text ) ) || 1 !== preg_match( self::EXCHANGE_UNIT_PATTERN, $unit_id, $matches ) ) {
 			return;
 		}
 
@@ -548,32 +550,46 @@ class Exchange {
 			return;
 		}
 
-		$grouped[ $post_id ][ $field_name ] = $text;
+		if ( '' !== $text ) {
+			$grouped[ $post_id ][ $field_name ] = $text;
+		}
+		if ( '' !== trim( (string) $source_text ) ) {
+			$sources[ $post_id ][ $field_name ] = (string) $source_text;
+		}
 	}
 
 	/**
 	 * Read one <trans-unit> from the reader (positioned on its start tag).
 	 *
-	 * Gives the id and the text of the first <target>, including text inside
-	 * inline elements (<g>, <ph>, <bpt>…) and CDATA, as CAT tools emit. Entities
-	 * come decoded. The reader ends on the unit's closing tag. Nothing but the
-	 * current node is held in memory.
+	 * Gives the id and the text of the first <target> and of the first <source>,
+	 * including text inside inline elements (<g>, <ph>, <bpt>…) and CDATA, as CAT
+	 * tools emit. Entities come decoded. The reader ends on the unit's closing
+	 * tag. Nothing but the current node is held in memory.
 	 *
 	 * @since 1.1.0
 	 * @param \XMLReader $reader Reader on a <trans-unit>.
-	 * @return array{0: string, 1: string} Unit id and target text.
+	 * @return array{0: string, 1: string, 2: string} Unit id, target text and source text.
 	 */
 	private function read_unit( \XMLReader $reader ) {
 		$unit_id = (string) $reader->getAttribute( 'id' );
 		if ( $reader->isEmptyElement ) {
-			return array( $unit_id, '' );
+			return array( $unit_id, '', '' );
 		}
 
-		$unit_depth   = $reader->depth;
-		$target_depth = -1;
-		$have_target  = false;
-		$text         = '';
-		$text_nodes   = array( \XMLReader::TEXT, \XMLReader::CDATA, \XMLReader::WHITESPACE, \XMLReader::SIGNIFICANT_WHITESPACE );
+		$unit_depth = $reader->depth;
+		$open       = array(
+			'target' => -1,
+			'source' => -1,
+		);
+		$seen       = array(
+			'target' => false,
+			'source' => false,
+		);
+		$texts      = array(
+			'target' => '',
+			'source' => '',
+		);
+		$text_nodes = array( \XMLReader::TEXT, \XMLReader::CDATA, \XMLReader::WHITESPACE, \XMLReader::SIGNIFICANT_WHITESPACE );
 
 		while ( $reader->read() ) {
 			$type = $reader->nodeType;
@@ -582,19 +598,31 @@ class Exchange {
 				break;
 			}
 
-			if ( \XMLReader::ELEMENT === $type && ! $have_target && $reader->depth === $unit_depth + 1 && 'target' === $reader->localName ) {
-				$have_target = true;
+			if ( \XMLReader::ELEMENT === $type && $reader->depth === $unit_depth + 1 && isset( $open[ $reader->localName ] ) && ! $seen[ $reader->localName ] ) {
+				$name          = $reader->localName;
+				$seen[ $name ] = true;
 				if ( ! $reader->isEmptyElement ) {
-					$target_depth = $reader->depth;
+					$open[ $name ] = $reader->depth;
 				}
-			} elseif ( \XMLReader::END_ELEMENT === $type && $reader->depth === $target_depth ) {
-				$target_depth = -1;
-			} elseif ( $target_depth >= 0 && in_array( $type, $text_nodes, true ) ) {
-				$text .= (string) $reader->value;
+				continue;
+			}
+
+			if ( \XMLReader::END_ELEMENT === $type ) {
+				foreach ( $open as $name => $depth ) {
+					if ( $reader->depth === $depth ) {
+						$open[ $name ] = -1;
+					}
+				}
+			} elseif ( in_array( $type, $text_nodes, true ) ) {
+				foreach ( $open as $name => $depth ) {
+					if ( $depth >= 0 ) {
+						$texts[ $name ] .= (string) $reader->value;
+					}
+				}
 			}
 		}
 
-		return array( $unit_id, $text );
+		return array( $unit_id, $texts['target'], $texts['source'] );
 	}
 
 	/**
@@ -638,8 +666,10 @@ class Exchange {
 		$allowed_types = $this->get_exchange_post_types();
 		$meta_keys     = $this->get_exchange_meta_keys();
 		$code          = '';
+		$source_code   = '';
 		$file_depth    = -1;
 		$grouped       = array();
+		$sources       = array();
 		$saved         = array();
 
 		$more = $reader->read();
@@ -652,19 +682,24 @@ class Exchange {
 					if ( '' === $found ) {
 						$skip = true;
 					} else {
-						$code       = $found;
+						$code        = $found;
+						$source_code = $this->match_language_code( (string) $reader->getAttribute( 'source-language' ), $language_map );
+						if ( $source_code === $code ) {
+							$source_code = '';
+						}
 						$file_depth = $reader->depth;
 						if ( $reader->isEmptyElement ) {
 							break; // An empty file: the next <file> is not this one's.
 						}
 					}
 				} elseif ( 'trans-unit' === $reader->localName && '' !== $code ) {
-					list( $unit_id, $unit_text ) = $this->read_unit( $reader );
-					$this->collect_unit( $grouped, $unit_id, $unit_text, $allowed_types, $meta_keys );
+					list( $unit_id, $unit_text, $source_text ) = $this->read_unit( $reader );
+					$this->collect_unit( $grouped, $unit_id, $unit_text, $allowed_types, $meta_keys, $sources, '' !== $source_code ? $source_text : '' );
 
-					if ( count( $grouped ) >= self::IMPORT_FLUSH ) {
-						$this->persist_updates( $grouped, $code, $saved );
+					if ( count( $grouped + $sources ) >= self::IMPORT_FLUSH ) {
+						$this->persist_updates( $grouped, $code, $saved, $sources, $source_code );
 						$grouped = array();
+						$sources = array();
 						if ( function_exists( 'wp_cache_flush_runtime' ) ) {
 							wp_cache_flush_runtime();
 						}
@@ -690,8 +725,8 @@ class Exchange {
 			wp_die( esc_html__( 'Не вдалося прочитати файл. Перевірте, що це файл .xlf від перекладача.', 'factorial2000-translator' ), '', array( 'back_link' => true ) );
 		}
 
-		if ( '' !== $code && array() !== $grouped ) {
-			$this->persist_updates( $grouped, $code, $saved );
+		if ( '' !== $code && ( array() !== $grouped || array() !== $sources ) ) {
+			$this->persist_updates( $grouped, $code, $saved, $sources, $source_code );
 		}
 
 		return array( count( $saved ), $code, $damaged );
@@ -700,38 +735,62 @@ class Exchange {
 	/**
 	 * Persist grouped updates, one wp_update_post() per post.
 	 *
-	 * Merges only the file's target language into the stored strings (other
-	 * languages, including disabled ones, are kept). The Posts save-time
-	 * merge is paused because the values are already complete.
+	 * Merges only the file's languages into the stored strings: the target
+	 * language and, when the file's source text was edited, the source language
+	 * (other languages, including disabled ones, are kept). A field whose stored
+	 * value does not change is left alone, and a post with no changed field is not
+	 * saved. The Posts save-time merge is paused because the values are already
+	 * complete.
 	 *
 	 * @since 1.1.0
 	 * @param array<int, array<string, string>> $grouped     Post ID => field => target text.
 	 * @param string                            $target_code Target language code.
 	 * @param array<int, true>                  $saved       IDs of saved posts (updated).
+	 * @param array<int, array<string, string>> $sources     Post ID => field => source text.
+	 * @param string                            $source_code Source language code ('' = sources are not imported).
 	 * @return void
 	 */
-	private function persist_updates( $grouped, $target_code, array &$saved ) {
+	private function persist_updates( $grouped, $target_code, array &$saved, $sources = array(), $source_code = '' ) {
 		$meta_keys = $this->get_exchange_meta_keys();
+		$post_ids  = array_keys( $grouped + (array) $sources );
 
-		foreach ( $grouped as $post_id => $fields ) {
+		foreach ( $post_ids as $post_id ) {
 			$existing = get_post( $post_id );
 
 			if ( null === $existing ) {
 				continue;
 			}
 
+			$fields = isset( $grouped[ $post_id ] ) ? $grouped[ $post_id ] : array();
+			$edited = ( '' !== $source_code && isset( $sources[ $post_id ] ) ) ? $sources[ $post_id ] : array();
+
 			$update = array( 'ID' => $post_id );
 			$meta   = array();
 
-			foreach ( $fields as $field_name => $text ) {
-				if ( in_array( $field_name, $meta_keys, true ) ) {
-					$current             = get_post_meta( $post_id, $field_name, true );
-					$meta[ $field_name ] = Strings::merge( is_string( $current ) ? $current : '', $text, $target_code );
-					continue;
+			foreach ( array_unique( array_merge( array_keys( $fields ), array_keys( $edited ) ) ) as $field_name ) {
+				$is_meta = in_array( $field_name, $meta_keys, true );
+				if ( $is_meta ) {
+					$current = $this->read_raw_meta( $post_id, $field_name );
+				} else {
+					$current = isset( $existing->{$field_name} ) ? (string) $existing->{$field_name} : '';
 				}
 
-				$current               = isset( $existing->{$field_name} ) ? (string) $existing->{$field_name} : '';
-				$update[ $field_name ] = Strings::merge( $current, $text, $target_code );
+				$value = $current;
+				if ( isset( $edited[ $field_name ] ) && $this->differs_from_stored( $current, $edited[ $field_name ], $source_code ) ) {
+					$value = Strings::merge( $value, $edited[ $field_name ], $source_code );
+				}
+				if ( isset( $fields[ $field_name ] ) ) {
+					$value = Strings::merge( $value, $fields[ $field_name ], $target_code );
+				}
+
+				if ( $value === $current ) {
+					continue;
+				}
+				if ( $is_meta ) {
+					$meta[ $field_name ] = $value;
+				} else {
+					$update[ $field_name ] = $value;
+				}
 			}
 
 			if ( count( $update ) > 1 ) {
@@ -749,10 +808,53 @@ class Exchange {
 
 			foreach ( $meta as $meta_key => $value ) {
 				// update_post_meta() expects slashed data (core unslashes it).
-				update_post_meta( $post_id, $meta_key, wp_slash( $value ) );
+				Posts::raw_meta( true );
+				try {
+					update_post_meta( $post_id, $meta_key, wp_slash( $value ) );
+				} finally {
+					Posts::raw_meta( false );
+				}
 				$saved[ (int) $post_id ] = true;
 			}
 		}
+	}
+
+	/**
+	 * Whether an edited source text differs from the stored text of its language.
+	 *
+	 * Line breaks are compared as "\n": an XML parser turns "\r\n" into "\n", which
+	 * must not count as an edit.
+	 *
+	 * @since 1.1.0
+	 * @param string $stored Stored (possibly multilingual) value.
+	 * @param string $text   Source text from the file.
+	 * @param string $code   Source language code.
+	 * @return bool
+	 */
+	private function differs_from_stored( $stored, $text, $code ) {
+		$values = Strings::decode( (string) $stored );
+		$old    = isset( $values[ $code ] ) ? (string) $values[ $code ] : '';
+
+		return str_replace( "\r\n", "\n", trim( $old ) ) !== str_replace( "\r\n", "\n", trim( $text ) );
+	}
+
+	/**
+	 * Stored value of a meta key with every language tag (not the editing language only).
+	 *
+	 * @since 1.1.0
+	 * @param int    $post_id  Post ID.
+	 * @param string $meta_key Meta key.
+	 * @return string
+	 */
+	private function read_raw_meta( $post_id, $meta_key ) {
+		Posts::raw_meta( true );
+		try {
+			$value = get_post_meta( $post_id, $meta_key, true );
+		} finally {
+			Posts::raw_meta( false );
+		}
+
+		return is_string( $value ) ? $value : '';
 	}
 
 	/**

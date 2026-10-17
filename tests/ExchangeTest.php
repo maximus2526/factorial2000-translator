@@ -134,7 +134,7 @@ namespace F2000TR\Tests {
         }
 
         private function unit( string $id, string $target ): string {
-            return '<trans-unit id="' . $id . '"><source>x</source><target>' . $target . '</target></trans-unit>';
+            return '<trans-unit id="' . $id . '"><source></source><target>' . $target . '</target></trans-unit>';
         }
 
         private function put_post_object( int $id, array $fields ): void {
@@ -172,7 +172,7 @@ namespace F2000TR\Tests {
                 . $this->unit( 'post-0-post_title', 'y' )
                 . $this->unit( 'post-12-badfield', 'y' )
                 . $this->unit( 'post-12-post_title', '' )
-                . '<trans-unit id="post-12-post_content"><source>Body</source></trans-unit>'
+                . '<trans-unit id="post-12-post_content"><source></source></trans-unit>'
                 . $this->unit( 'post-999-post_title', 'y' );
 
             list( $imported ) = $this->run_import( $this->xliff( $units ) );
@@ -599,6 +599,69 @@ namespace F2000TR\Tests {
                 simplexml_load_string( '<?xml version="1.0" encoding="UTF-8"?><t><![CDATA[' . $clean . ']]></t>' ),
                 'Invalid UTF-8 must not survive into the exported file.'
             );
+        }
+
+        private function unit_with_source( string $id, string $source, string $target ): string {
+            return '<trans-unit id="' . $id . '"><source><![CDATA[' . $source . ']]></source><target><![CDATA[' . $target . ']]></target></trans-unit>';
+        }
+
+        public function test_import_changes_the_source_and_the_target_language_together(): void {
+            $this->put_post_object( 12, array( 'post_title' => '[:en]Hello[:uk]Привіт[:]' ) );
+
+            $xml = $this->xliff( $this->unit_with_source( 'post-12-post_title', 'Hello world', 'Привіт світе' ) );
+            list( $imported ) = $this->run_import( $xml );
+
+            $this->assertSame( 1, $imported );
+            $this->assertSame( '[:en]Hello world[:uk]Привіт світе[:]', $this->stored_field( 12, 'post_title' ) );
+        }
+
+        public function test_import_changes_the_source_language_when_the_target_is_empty(): void {
+            $this->put_post_object( 12, array( 'post_title' => '[:en]Hello[:uk]Привіт[:]' ) );
+
+            list( $imported ) = $this->run_import( $this->xliff( $this->unit_with_source( 'post-12-post_title', 'Hi', '' ) ) );
+
+            $this->assertSame( 1, $imported );
+            $this->assertSame( '[:en]Hi[:uk]Привіт[:]', $this->stored_field( 12, 'post_title' ) );
+        }
+
+        public function test_import_leaves_an_unchanged_post_alone(): void {
+            $this->put_post_object( 12, array( 'post_title' => '[:en]Hello[:uk]Привіт[:]' ) );
+
+            list( $imported ) = $this->run_import( $this->xliff( $this->unit_with_source( 'post-12-post_title', 'Hello', 'Привіт' ) ) );
+
+            $this->assertSame( 0, $imported );
+            $this->assertSame( '[:en]Hello[:uk]Привіт[:]', $this->stored_field( 12, 'post_title' ) );
+        }
+
+        public function test_import_does_not_count_a_line_break_difference_as_an_edit(): void {
+            $this->put_post_object( 12, array( 'post_content' => "[:en]One\r\nTwo[:]" ) );
+
+            list( $imported ) = $this->run_import( $this->xliff( $this->unit_with_source( 'post-12-post_content', "One\nTwo", '' ) ) );
+
+            $this->assertSame( 0, $imported );
+        }
+
+        public function test_import_adds_rank_math_focus_keywords_in_both_languages(): void {
+            $this->enable_meta( array( 'rank_math_focus_keyword' ) );
+            $this->put_post_object( 12, array( 'post_title' => '[:en]Hello[:]' ) );
+            $this->put_meta( 12, 'rank_math_focus_keyword', '' );
+
+            $xml = $this->xliff( $this->unit_with_source( 'post-12-rank_math_focus_keyword', 'knee pads', 'наколінники' ) );
+            list( $imported ) = $this->run_import( $xml );
+
+            $this->assertSame( 1, $imported );
+            $this->assertSame( '[:en]knee pads[:uk]наколінники[:]', $this->stored_meta( 12, 'rank_math_focus_keyword' ) );
+        }
+
+        public function test_import_ignores_a_source_in_the_target_language(): void {
+            $this->put_post_object( 12, array( 'post_title' => '[:en]Hello[:uk]Привіт[:]' ) );
+            $xml = '<?xml version="1.0"?><xliff version="1.2"><file source-language="uk" target-language="uk"><body>'
+                . $this->unit_with_source( 'post-12-post_title', 'Інше', 'Привіт 2' )
+                . '</body></file></xliff>';
+
+            $this->run_import( $xml );
+
+            $this->assertSame( '[:en]Hello[:uk]Привіт 2[:]', $this->stored_field( 12, 'post_title' ) );
         }
     }
 }

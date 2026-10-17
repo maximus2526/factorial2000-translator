@@ -630,5 +630,83 @@ namespace F2000TR\Tests {
             $this->assertSame( 'Privit', $this->posts()->filter_excerpt( self::TITLE_ML ) );
             $this->assertSame( '', $this->posts()->filter_content( '' ) );
         }
+
+        private function edit_in( string $code ): void {
+            require_once \dirname( __DIR__ ) . '/includes/class-editor-language.php';
+            $GLOBALS['f2000tr_test_is_admin']              = true;
+            $_GET[ \F2000TR\Languages::QUERY_DASHBOARD ] = $code;
+        }
+
+        public function test_editor_shows_the_editing_language_of_a_rank_math_field(): void {
+            $this->seed_post( 301 );
+            $GLOBALS['f2000tr_test_postmeta'][301]['rank_math_description'] = '[:en]Buy[:uk]Купити[:]';
+            $this->edit_in( 'uk' );
+
+            $this->assertSame( 'Купити', $this->posts()->filter_meta( null, 301, 'rank_math_description', true ) );
+        }
+
+        public function test_editor_shows_nothing_for_a_language_without_text_and_never_the_tags(): void {
+            $this->seed_post( 302 );
+            $GLOBALS['f2000tr_test_postmeta'][302]['rank_math_focus_keyword'] = '[:en]knee pads[:]';
+            $this->edit_in( 'uk' );
+
+            $this->assertSame( '', $this->posts()->filter_meta( null, 302, 'rank_math_focus_keyword', true ) );
+        }
+
+        public function test_raw_mode_gives_the_whole_stored_value(): void {
+            $this->seed_post( 303 );
+            $GLOBALS['f2000tr_test_postmeta'][303]['rank_math_title'] = '[:en]Buy[:uk]Купити[:]';
+            $this->edit_in( 'uk' );
+
+            \F2000TR\Posts::raw_meta( true );
+            $this->assertNull( $this->posts()->filter_meta( null, 303, 'rank_math_title', true ) );
+            \F2000TR\Posts::raw_meta( false );
+        }
+
+        public function test_saving_a_rank_math_field_keeps_the_other_languages(): void {
+            $this->seed_post( 304 );
+            $GLOBALS['f2000tr_test_postmeta'][304]['rank_math_title'] = '[:en]Buy[:uk]Купити[:]';
+            $this->edit_in( 'uk' );
+
+            $result = $this->posts()->merge_edited_meta_on_update( null, 304, 'rank_math_title', 'Придбати' );
+
+            $this->assertTrue( $result );
+            $this->assertSame( '[:en]Buy[:uk]Придбати[:]', $GLOBALS['f2000tr_test_postmeta'][304]['rank_math_title'] );
+        }
+
+        public function test_saving_in_a_second_language_over_a_plain_main_value_tags_both(): void {
+            $this->seed_post( 305 );
+            $GLOBALS['f2000tr_test_postmeta'][305]['rank_math_title'] = 'Buy';
+            $this->edit_in( 'uk' );
+
+            $this->posts()->merge_edited_meta_on_update( null, 305, 'rank_math_title', 'Купити' );
+
+            $this->assertSame( '[:en]Buy[:uk]Купити[:]', $GLOBALS['f2000tr_test_postmeta'][305]['rank_math_title'] );
+        }
+
+        public function test_saving_in_the_main_language_over_a_plain_value_goes_through(): void {
+            $this->seed_post( 306 );
+            $GLOBALS['f2000tr_test_postmeta'][306]['rank_math_title'] = 'Buy';
+            $this->edit_in( 'en' );
+
+            $this->assertNull( $this->posts()->merge_edited_meta_on_update( null, 306, 'rank_math_title', 'Buy now' ) );
+        }
+
+        public function test_clearing_a_rank_math_field_clears_only_the_editing_language(): void {
+            $this->seed_post( 307 );
+            $GLOBALS['f2000tr_test_postmeta'][307]['rank_math_description'] = '[:en]Buy[:uk]Купити[:]';
+            $this->edit_in( 'uk' );
+
+            $this->assertTrue( $this->posts()->merge_edited_meta_on_delete( null, 307, 'rank_math_description', '' ) );
+            $this->assertSame( '[:en]Buy[:]', $GLOBALS['f2000tr_test_postmeta'][307]['rank_math_description'] );
+        }
+
+        public function test_other_meta_keys_are_not_touched_by_the_rank_math_merge(): void {
+            $this->seed_post( 308 );
+            $GLOBALS['f2000tr_test_postmeta'][308]['note'] = '[:en]A[:uk]Б[:]';
+            $this->edit_in( 'uk' );
+
+            $this->assertNull( $this->posts()->merge_edited_meta_on_update( null, 308, 'note', 'В' ) );
+        }
     }
 }

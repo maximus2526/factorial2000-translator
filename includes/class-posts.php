@@ -33,6 +33,13 @@ class Posts {
 	const SKIPPABLE_META_KEYS = array( self::LANGUAGES_META_KEY, '_f2000tr_prom_keywords' );
 
 	/**
+	 * Meta keys that the editing screens show and save in the editing language only
+	 * (Rank Math SEO title, description and focus keywords); the other languages stay
+	 * in the stored value.
+	 */
+	const EDITED_META_KEYS = array( 'rank_math_title', 'rank_math_description', 'rank_math_focus_keyword' );
+
+	/**
 	 * Priority of the display filters.
 	 */
 	const READ_PRIORITY = 8;
@@ -55,6 +62,13 @@ class Posts {
 	private static $merge_paused = false;
 
 	/**
+	 * When true, EDITED_META_KEYS are read and written as they are stored (every language).
+	 *
+	 * @var bool
+	 */
+	private static $meta_raw = false;
+
+	/**
 	 * Register hooks.
 	 */
 	public function __construct() {
@@ -64,6 +78,9 @@ class Posts {
 		// Excerpt block, WooCommerce short description and themes use get_the_excerpt().
 		add_filter( 'get_the_excerpt', array( $this, 'filter_excerpt' ), self::READ_PRIORITY );
 		add_filter( 'get_post_metadata', array( $this, 'filter_meta' ), self::READ_PRIORITY, 4 );
+		add_filter( 'add_post_metadata', array( $this, 'merge_edited_meta_on_add' ), self::SAVE_PRIORITY, 5 );
+		add_filter( 'update_post_metadata', array( $this, 'merge_edited_meta_on_update' ), self::SAVE_PRIORITY, 5 );
+		add_filter( 'delete_post_metadata', array( $this, 'merge_edited_meta_on_delete' ), self::SAVE_PRIORITY, 5 );
 
 		// Readers that skip the_title / the_content: get_post_field(), and code (feeds,
 		// exports, themes) that reads $post->post_content of a query result.
@@ -86,6 +103,18 @@ class Posts {
 	 */
 	public static function pause_merge( $paused ) {
 		self::$merge_paused = (bool) $paused;
+	}
+
+	/**
+	 * Read and write the edited meta keys as stored (every language) while true.
+	 *
+	 * Exports and imports need the whole multilingual value.
+	 *
+	 * @param bool $raw Whether to use the stored value as it is.
+	 * @return void
+	 */
+	public static function raw_meta( $raw ) {
+		self::$meta_raw = (bool) $raw;
 	}
 
 	/**
@@ -208,6 +237,16 @@ class Posts {
 	 * @return mixed
 	 */
 	public function filter_meta( $value, $object_id, $meta_key, $single ) {
+		if ( ! empty( $meta_key ) && in_array( $meta_key, self::EDITED_META_KEYS, true ) && $this->is_edit_context() ) {
+			// Edit screens show the editing language only; saves are merged back
+			// (merge_edited_meta_on_*). Without this the editor shows "[:ru]text[:]".
+			if ( self::$meta_raw ) {
+				return $value;
+			}
+			$stored = $this->load_raw_meta( (int) $object_id, $meta_key, true );
+
+			return ( is_string( $stored ) && Strings::has_tags( $stored ) ) ? Editor_Language::single_language( $stored ) : $value;
+		}
 		if ( empty( $meta_key ) || $this->is_edit_context() || $this->is_skippable_key( $meta_key ) ) {
 			return $value;
 		}
@@ -226,6 +265,135 @@ class Posts {
 			return $this->is_translatable_meta( $stored ) ? Strings::translate( $stored ) : ( is_string( $stored ) && '' !== $stored ? $stored : $value );
 		}
 		return $this->translate_list( $stored, $value );
+	}
+
+	/**
+	 * Stored value of an edited meta key that a save must merge into, or null.
+	 *
+	 * A save merges when the stored value carries language tags or when the
+	 * editing language is not the main one (a plain value is the main language).
+	 *
+	 * @param int    $object_id Post ID.
+	 * @param string $meta_key  Meta key.
+	 * @return string|null Stored raw value, null when the save goes through as it is.
+	 */
+	private function merge_target( $object_id, $meta_key ) {
+		if ( self::$meta_raw || ! in_array( $meta_key, self::EDITED_META_KEYS, true ) || ! $this->supports_kind( (string) get_post_type( (int) $object_id ) ) ) {
+			return null;
+		}
+
+		$stored = $this->load_raw_meta( (int) $object_id, $meta_key, true );
+		$stored = is_string( $stored ) ? $stored : '';
+		if ( ! Strings::has_tags( $stored ) && Languages::get_current_language() === Languages::get_default_language() ) {
+			return null;
+		}
+
+		return $stored;
+	}
+
+	/**
+	 * Add of an edited meta key: tag the text with the editing language.
+	 *
+	 * @param mixed  $check      Short-circuit value (null lets core continue).
+	 * @param int    $object_id  Post ID.
+	 * @param string $meta_key   Meta key.
+	 * @param mixed  $meta_value Unslashed value.
+	 * @param bool   $unique     Unique flag.
+	 * @return mixed
+	 */
+	public function merge_edited_meta_on_add( $check, $object_id, $meta_key, $meta_value, $unique = false ) {
+		if ( null !== $check || ! is_string( $meta_value ) || '' === $meta_value || null === $this->merge_target( $object_id, (string) $meta_key ) ) {
+			return $check;
+		}
+
+		$merged = (string) Strings::merge( '', $meta_value, Languages::get_current_language() );
+		if ( $merged === $meta_value ) {
+			return $check;
+		}
+
+		self::$meta_raw = true;
+		try {
+			$result = add_post_meta( (int) $object_id, (string) $meta_key, wp_slash( $merged ), (bool) $unique );
+		} finally {
+			self::$meta_raw = false;
+		}
+
+		return $result;
+	}
+
+	/**
+	 * Update of an edited meta key: merge the editing language into the stored value.
+	 *
+	 * @param mixed  $check      Short-circuit value (null lets core continue).
+	 * @param int    $object_id  Post ID.
+	 * @param string $meta_key   Meta key.
+	 * @param mixed  $meta_value Unslashed value.
+	 * @param mixed  $prev_value Previous value (unused).
+	 * @return mixed
+	 */
+	public function merge_edited_meta_on_update( $check, $object_id, $meta_key, $meta_value, $prev_value = '' ) {
+		unset( $prev_value );
+		if ( null !== $check || ! is_string( $meta_value ) ) {
+			return $check;
+		}
+
+		$stored = $this->merge_target( $object_id, (string) $meta_key );
+		if ( null === $stored ) {
+			return $check;
+		}
+
+		$merged = (string) Strings::merge( $stored, $meta_value, Languages::get_current_language() );
+		if ( $merged === $meta_value ) {
+			return $check;
+		}
+
+		self::$meta_raw = true;
+		try {
+			if ( '' === $merged ) {
+				$result = delete_post_meta( (int) $object_id, (string) $meta_key );
+			} else {
+				$result = update_post_meta( (int) $object_id, (string) $meta_key, wp_slash( $merged ) );
+			}
+		} finally {
+			self::$meta_raw = false;
+		}
+
+		return (bool) $result;
+	}
+
+	/**
+	 * Delete of an edited meta key: clear the editing language only.
+	 *
+	 * @param mixed  $check      Short-circuit value (null lets core continue).
+	 * @param int    $object_id  Post ID.
+	 * @param string $meta_key   Meta key.
+	 * @param mixed  $meta_value Value to match ('' deletes whatever is stored).
+	 * @param bool   $delete_all Whether the key is deleted from every post.
+	 * @return mixed
+	 */
+	public function merge_edited_meta_on_delete( $check, $object_id, $meta_key, $meta_value, $delete_all = false ) {
+		if ( null !== $check || $delete_all || '' !== $meta_value || ! is_string( $meta_key ) ) {
+			return $check;
+		}
+
+		$stored = $this->merge_target( $object_id, $meta_key );
+		if ( null === $stored || ! Strings::has_tags( $stored ) ) {
+			return $check;
+		}
+
+		$merged = (string) Strings::merge( $stored, '', Languages::get_current_language() );
+		if ( '' === $merged ) {
+			return $check;
+		}
+
+		self::$meta_raw = true;
+		try {
+			$result = update_post_meta( (int) $object_id, $meta_key, wp_slash( $merged ) );
+		} finally {
+			self::$meta_raw = false;
+		}
+
+		return (bool) $result;
 	}
 
 	/**
