@@ -45,12 +45,21 @@ class Exchange {
 	private const EXCHANGE_UNIT_PATTERN = '/^post-(\d+)-([a-z_]+)$/';
 
 	/**
-	 * Maximum number of posts per export.
+	 * Posts loaded and written per step of an export: memory stays flat however
+	 * many posts the site has.
 	 *
-	 * @since 1.0.0
+	 * @since 1.1.0
 	 * @var int
 	 */
-	private const EXCHANGE_BATCH_LIMIT = 500;
+	private const EXPORT_CHUNK = 200;
+
+	/**
+	 * Posts collected before an import step writes them to the database.
+	 *
+	 * @since 1.1.0
+	 * @var int
+	 */
+	private const IMPORT_FLUSH = 100;
 
 	/**
 	 * Constructor. Registers admin page and admin-post handlers.
@@ -228,18 +237,19 @@ class Exchange {
 	}
 
 	/**
-	 * Query published posts for export.
+	 * IDs of every published post of a type, oldest first.
 	 *
-	 * @since 1.0.0
+	 * @since 1.1.0
 	 * @param string $type_slug Validated post type slug.
-	 * @return \WP_Post[] Posts ordered by ID ascending.
+	 * @return int[]
 	 */
-	private function query_export_posts( $type_slug ) {
+	private function export_post_ids( $type_slug ) {
 		$query = new \WP_Query(
 			array(
 				'post_type'        => $type_slug,
 				'post_status'      => 'publish',
-				'posts_per_page'   => self::EXCHANGE_BATCH_LIMIT,
+				'posts_per_page'   => -1,
+				'fields'           => 'ids',
 				'no_found_rows'    => true,
 				'suppress_filters' => true,
 				'orderby'          => 'ID',
@@ -247,24 +257,75 @@ class Exchange {
 			)
 		);
 
+		return is_array( $query->posts ) ? array_map( 'intval', $query->posts ) : array();
+	}
+
+	/**
+	 * Load the posts of one export step (raw, so tags stay in the fields).
+	 *
+	 * @since 1.1.0
+	 * @param int[]  $ids       Post IDs.
+	 * @param string $type_slug Validated post type slug.
+	 * @return \WP_Post[] In the order of $ids.
+	 */
+	private function load_export_posts( $ids, $type_slug ) {
+		if ( array() === $ids ) {
+			return array();
+		}
+
+		$query = new \WP_Query(
+			array(
+				'post_type'        => $type_slug,
+				'post_status'      => 'publish',
+				'post__in'         => $ids,
+				'posts_per_page'   => count( $ids ),
+				'no_found_rows'    => true,
+				'suppress_filters' => true,
+				'orderby'          => 'post__in',
+			)
+		);
+
 		return is_array( $query->posts ) ? $query->posts : array();
 	}
 
 	/**
-	 * Build an XLIFF 1.2 document from posts.
+	 * Opening of an XLIFF 1.2 document.
 	 *
-	 * @since 1.0.0
-	 * @param \WP_Post[] $posts Exported posts.
-	 * @param string     $source_code Source language code.
-	 * @param string     $target_code Target language code.
-	 * @return string XLIFF XML payload.
+	 * @since 1.1.0
+	 * @param string $source_code Source language code.
+	 * @param string $target_code Target language code.
+	 * @return string
 	 */
-	private function build_xliff_document( $posts, $source_code, $target_code ) {
+	private function xliff_head( $source_code, $target_code ) {
 		$xml  = '<?xml version="1.0" encoding="UTF-8"?>' . "\n";
 		$xml .= '<xliff version="1.2" xmlns="urn:oasis:names:tc:xliff:document:1.2">' . "\n";
 		$xml .= '  <file original="factorial2000-translator" source-language="' . esc_attr( $source_code ) . '" target-language="' . esc_attr( $target_code ) . '" datatype="html">' . "\n";
 		$xml .= '    <body>' . "\n";
 
+		return $xml;
+	}
+
+	/**
+	 * Closing of an XLIFF 1.2 document.
+	 *
+	 * @since 1.1.0
+	 * @return string
+	 */
+	private function xliff_foot() {
+		return '    </body>' . "\n" . '  </file>' . "\n" . '</xliff>' . "\n";
+	}
+
+	/**
+	 * Trans-units of some posts: the post fields and, with Rank Math, its SEO fields.
+	 *
+	 * @since 1.1.0
+	 * @param \WP_Post[] $posts       Posts.
+	 * @param string     $source_code Source language code.
+	 * @param string     $target_code Target language code.
+	 * @return string
+	 */
+	private function xliff_units( $posts, $source_code, $target_code ) {
+		$xml       = '';
 		$meta_keys = $this->get_exchange_meta_keys();
 
 		foreach ( $posts as $single ) {
@@ -285,11 +346,20 @@ class Exchange {
 			}
 		}
 
-		$xml .= '    </body>' . "\n";
-		$xml .= '  </file>' . "\n";
-		$xml .= '</xliff>' . "\n";
-
 		return $xml;
+	}
+
+	/**
+	 * Build a whole XLIFF 1.2 document from posts (small sets; exports stream).
+	 *
+	 * @since 1.0.0
+	 * @param \WP_Post[] $posts Exported posts.
+	 * @param string     $source_code Source language code.
+	 * @param string     $target_code Target language code.
+	 * @return string XLIFF XML payload.
+	 */
+	private function build_xliff_document( $posts, $source_code, $target_code ) {
+		return $this->xliff_head( $source_code, $target_code ) . $this->xliff_units( $posts, $source_code, $target_code ) . $this->xliff_foot();
 	}
 
 	/**
@@ -318,37 +388,78 @@ class Exchange {
 	}
 
 	/**
-	 * Send the XLIFF payload as a download and exit.
+	 * Lift the time, memory and disconnect limits of a long export or import.
 	 *
-	 * @since 1.0.0
-	 * @param string $xml XLIFF payload.
-	 * @param string $type_slug Exported post type.
-	 * @param string $source_code Source language code.
-	 * @param string $target_code Target language code.
+	 * @since 1.1.0
 	 * @return void
 	 */
-	private function emit_xliff_file( $xml, $type_slug, $source_code, $target_code ) {
+	private function raise_limits() {
+		if ( function_exists( 'set_time_limit' ) ) {
+			@set_time_limit( 0 ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- may be disabled by the host.
+		}
+		if ( function_exists( 'wp_raise_memory_limit' ) ) {
+			wp_raise_memory_limit( 'admin' );
+		}
+		ignore_user_abort( true );
+	}
+
+	/**
+	 * Send every post as an XLIFF download, a chunk at a time, and exit.
+	 *
+	 * @since 1.1.0
+	 * @param string $type_slug   Exported post type.
+	 * @param string $source_code Source language code.
+	 * @param string $target_code Target language code.
+	 * @param bool   $compress    Gzip the stream (the import accepts it as it is).
+	 * @return void
+	 */
+	private function stream_export( $type_slug, $source_code, $target_code, $compress ) {
+		$ids       = $this->export_post_ids( $type_slug );
 		$file_name = sprintf(
-			'f2000tr-export-%s-%s-%s-%s.xlf',
+			'f2000tr-export-%s-%s-%s-%s.xlf%s',
 			$type_slug,
 			$source_code,
 			$target_code,
-			gmdate( 'Ymd-His' )
+			gmdate( 'Ymd-His' ),
+			$compress ? '.gz' : ''
 		);
 
+		$this->raise_limits();
+		while ( ob_get_level() > 0 ) {
+			ob_end_clean();
+		}
+
 		nocache_headers();
-		header( 'Content-Type: application/xml; charset=utf-8' );
+		header( 'Content-Type: ' . ( $compress ? 'application/gzip' : 'application/xml; charset=utf-8' ) );
 		header( 'Content-Description: File Transfer' );
 		header( 'Content-Disposition: attachment; filename="' . $file_name . '"' );
-		header( 'Content-Length: ' . (string) strlen( $xml ) );
 
-		// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- XML payload built from CDATA-safe values.
-		echo $xml;
+		$context = $compress ? deflate_init( ZLIB_ENCODING_GZIP ) : null;
+		$emit    = static function ( $data, $last = false ) use ( $context ) {
+			if ( null !== $context ) {
+				$data = deflate_add( $context, $data, $last ? ZLIB_FINISH : ZLIB_NO_FLUSH );
+			}
+			if ( '' !== $data ) {
+				echo $data; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- XML payload built from CDATA-safe values.
+				flush();
+			}
+		};
+
+		$emit( $this->xliff_head( $source_code, $target_code ) );
+		foreach ( array_chunk( $ids, self::EXPORT_CHUNK ) as $chunk ) {
+			$emit( $this->xliff_units( $this->load_export_posts( $chunk, $type_slug ), $source_code, $target_code ) );
+			if ( function_exists( 'wp_cache_flush_runtime' ) ) {
+				wp_cache_flush_runtime();
+			}
+		}
+		$emit( $this->xliff_foot(), true );
 		exit;
 	}
 
 	/**
 	 * Handle XLIFF 1.2 export (admin-post action f2000tr_export).
+	 *
+	 * Every published post of the type goes into the file, however many there are.
 	 *
 	 * @since 1.0.0
 	 * @return void
@@ -362,30 +473,9 @@ class Exchange {
 
 		list( $source_code, $target_code, $type_slug ) = $this->resolve_export_request();
 
-		$posts = $this->query_export_posts( $type_slug );
-		$xml   = $this->build_xliff_document( $posts, $source_code, $target_code );
+		$compress = '1' === $this->read_request_value( 'compress' ) && function_exists( 'deflate_init' );
 
-		$this->emit_xliff_file( $xml, $type_slug, $source_code, $target_code );
-	}
-
-	/**
-	 * Load and parse the uploaded XLIFF file.
-	 *
-	 * @since 1.0.0
-	 * @param string $tmp_path Path to the uploaded temporary file.
-	 * @return \SimpleXMLElement Parsed document.
-	 */
-	private function load_import_document( $tmp_path ) {
-		$previous = libxml_use_internal_errors( true );
-		$doc      = simplexml_load_file( $tmp_path, 'SimpleXMLElement', LIBXML_NONET );
-		libxml_clear_errors();
-		libxml_use_internal_errors( $previous );
-
-		if ( false === $doc ) {
-			wp_die( esc_html__( 'Не вдалося прочитати файл. Перевірте, що це файл .xlf від перекладача.', 'factorial2000-translator' ), '', array( 'back_link' => true ) );
-		}
-
-		return $doc;
+		$this->stream_export( $type_slug, $source_code, $target_code, $compress );
 	}
 
 	/**
@@ -419,105 +509,185 @@ class Exchange {
 	}
 
 	/**
-	 * Pick the first <file> element whose target language is enabled.
-	 *
-	 * Multi-language files (one <file> per language) must never mix: only the
-	 * selected element's trans-units are imported.
-	 *
-	 * @since 1.0.0
-	 * @param \SimpleXMLElement $doc          Document from load_import_document().
-	 * @param array             $language_map Enabled languages (code => row).
-	 * @return array{0: \SimpleXMLElement|null, 1: string} File node and its code.
-	 */
-	private function select_import_file( $doc, $language_map ) {
-		$file_nodes = $doc->xpath( '//*[local-name()="file"]' );
-
-		if ( ! is_array( $file_nodes ) ) {
-			return array( null, '' );
-		}
-
-		foreach ( $file_nodes as $node ) {
-			$code = $this->match_language_code( $node['target-language'], $language_map );
-			if ( '' !== $code ) {
-				return array( $node, $code );
-			}
-		}
-
-		return array( null, '' );
-	}
-
-	/**
-	 * Group trans-units by post ID.
+	 * Fold one trans-unit into the pending updates.
 	 *
 	 * Skips units with a broken id, unknown field, missing post, post type
 	 * outside the f2000tr_post_types allowlist, or an empty target. Reads the
 	 * full text of the target, including text inside inline elements (<g>,
 	 * <ph>, <bpt>…), as CAT tools emit.
 	 *
-	 * @since 1.0.0
-	 * @param \SimpleXMLElement $file_node Selected from select_import_file().
-	 * @return array<int, array<string, string>> Post ID => field => target text.
+	 * @since 1.1.0
+	 * @param array<int, array<string, string>> $grouped       Post ID => field => target text (updated).
+	 * @param string                            $unit_id       The id of the <trans-unit>.
+	 * @param string                            $text          Text of its <target>.
+	 * @param string[]                          $allowed_types Translatable post types.
+	 * @param string[]                          $meta_keys     Importable meta keys.
+	 * @return void
 	 */
-	private function collect_import_updates( $file_node ) {
+	private function collect_unit( array &$grouped, $unit_id, $text, array $allowed_types, array $meta_keys ) {
+		if ( '' === $text || 1 !== preg_match( self::EXCHANGE_UNIT_PATTERN, $unit_id, $matches ) ) {
+			return;
+		}
+
+		$post_id    = (int) $matches[1];
+		$field_name = sanitize_key( $matches[2] );
+
+		if ( $post_id <= 0 || ( ! in_array( $field_name, self::EXCHANGE_FIELDS, true ) && ! in_array( $field_name, $meta_keys, true ) ) ) {
+			return;
+		}
+
+		$existing = get_post( $post_id );
+		if ( null === $existing || ! isset( $existing->post_type ) || ! in_array( $existing->post_type, $allowed_types, true ) ) {
+			return;
+		}
+
+		$grouped[ $post_id ][ $field_name ] = $text;
+	}
+
+	/**
+	 * Read one <trans-unit> from the reader (positioned on its start tag).
+	 *
+	 * Gives the id and the text of the first <target>, including text inside
+	 * inline elements (<g>, <ph>, <bpt>…) and CDATA, as CAT tools emit. Entities
+	 * come decoded. The reader ends on the unit's closing tag. Nothing but the
+	 * current node is held in memory.
+	 *
+	 * @since 1.1.0
+	 * @param \XMLReader $reader Reader on a <trans-unit>.
+	 * @return array{0: string, 1: string} Unit id and target text.
+	 */
+	private function read_unit( \XMLReader $reader ) {
+		$unit_id = (string) $reader->getAttribute( 'id' );
+		if ( $reader->isEmptyElement ) {
+			return array( $unit_id, '' );
+		}
+
+		$unit_depth   = $reader->depth;
+		$target_depth = -1;
+		$have_target  = false;
+		$text         = '';
+		$text_nodes   = array( \XMLReader::TEXT, \XMLReader::CDATA, \XMLReader::WHITESPACE, \XMLReader::SIGNIFICANT_WHITESPACE );
+
+		while ( $reader->read() ) {
+			$type = $reader->nodeType;
+
+			if ( \XMLReader::END_ELEMENT === $type && $reader->depth === $unit_depth ) {
+				break;
+			}
+
+			if ( \XMLReader::ELEMENT === $type && ! $have_target && $reader->depth === $unit_depth + 1 && 'target' === $reader->localName ) {
+				$have_target = true;
+				if ( ! $reader->isEmptyElement ) {
+					$target_depth = $reader->depth;
+				}
+			} elseif ( \XMLReader::END_ELEMENT === $type && $reader->depth === $target_depth ) {
+				$target_depth = -1;
+			} elseif ( $target_depth >= 0 && in_array( $type, $text_nodes, true ) ) {
+				$text .= (string) $reader->value;
+			}
+		}
+
+		return array( $unit_id, $text );
+	}
+
+	/**
+	 * Import a translated XLIFF file, reading it as a stream.
+	 *
+	 * Memory stays flat for any file size and any number of posts: units are read
+	 * one by one and written in steps of IMPORT_FLUSH posts. A gzip file is read
+	 * as it is. Only the first <file> whose target language is enabled counts, so
+	 * multi-language files never mix; other languages in the stored text stay.
+	 *
+	 * @since 1.1.0
+	 * @param string $path Path of the uploaded file (.xlf or gzip).
+	 * @return array{0: int, 1: string, 2: bool} Posts saved, the target language ('' when none
+	 *                                           matched) and whether the XML broke off before the end.
+	 */
+	private function import_file( $path ) {
+		if ( ! class_exists( '\XMLReader' ) ) {
+			wp_die( esc_html__( 'На сервері немає розширення PHP XMLReader. Попросіть хостинг увімкнути його.', 'factorial2000-translator' ), '', array( 'back_link' => true ) );
+		}
+
+		$this->raise_limits();
+
+		$head   = '';
+		$handle = fopen( $path, 'rb' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen
+		if ( false !== $handle ) {
+			$head = (string) fread( $handle, 2 ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fread
+			fclose( $handle ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose
+		}
+
+		$previous = libxml_use_internal_errors( true );
+		$reader   = new \XMLReader();
+		$opened   = $reader->open( "\x1f\x8b" === $head ? 'compress.zlib://' . $path : $path, null, LIBXML_NONET | LIBXML_COMPACT );
+
+		if ( ! $opened ) {
+			libxml_clear_errors();
+			libxml_use_internal_errors( $previous );
+			wp_die( esc_html__( 'Не вдалося прочитати файл. Перевірте, що це файл .xlf від перекладача.', 'factorial2000-translator' ), '', array( 'back_link' => true ) );
+		}
+
+		$language_map  = Languages::get_languages();
 		$allowed_types = $this->get_exchange_post_types();
 		$meta_keys     = $this->get_exchange_meta_keys();
-		$units         = $file_node->xpath( './/*[local-name()="trans-unit"]' );
+		$code          = '';
+		$file_depth    = -1;
+		$grouped       = array();
+		$saved         = array();
 
-		if ( ! is_array( $units ) ) {
-			$units = array();
-		}
+		$more = $reader->read();
+		while ( $more ) {
+			$skip = false;
 
-		$grouped = array();
+			if ( \XMLReader::ELEMENT === $reader->nodeType ) {
+				if ( 'file' === $reader->localName && '' === $code ) {
+					$found = $this->match_language_code( (string) $reader->getAttribute( 'target-language' ), $language_map );
+					if ( '' === $found ) {
+						$skip = true;
+					} else {
+						$code       = $found;
+						$file_depth = $reader->depth;
+						if ( $reader->isEmptyElement ) {
+							break; // An empty file: the next <file> is not this one's.
+						}
+					}
+				} elseif ( 'trans-unit' === $reader->localName && '' !== $code ) {
+					list( $unit_id, $unit_text ) = $this->read_unit( $reader );
+					$this->collect_unit( $grouped, $unit_id, $unit_text, $allowed_types, $meta_keys );
 
-		foreach ( $units as $unit ) {
-			$unit_id = (string) $unit['id'];
-
-			if ( 1 !== preg_match( self::EXCHANGE_UNIT_PATTERN, $unit_id, $matches ) ) {
-				continue;
-			}
-
-			$post_id    = (int) $matches[1];
-			$field_name = sanitize_key( $matches[2] );
-
-			if ( $post_id <= 0 || ( ! in_array( $field_name, self::EXCHANGE_FIELDS, true ) && ! in_array( $field_name, $meta_keys, true ) ) ) {
-				continue;
-			}
-
-			$existing = get_post( $post_id );
-
-			if ( null === $existing || ! isset( $existing->post_type ) ) {
-				continue;
-			}
-
-			if ( ! in_array( $existing->post_type, $allowed_types, true ) ) {
-				continue;
-			}
-
-			$target_nodes = $unit->xpath( './*[local-name()="target"]' );
-			$text         = '';
-
-			if ( is_array( $target_nodes ) && isset( $target_nodes[0] ) ) {
-				// textContent of the DOM node concatenates text inside inline
-				// elements (<g>, <ph>…) and decodes entities, unlike a plain
-				// (string) cast of the SimpleXML element.
-				$dom_node = dom_import_simplexml( $target_nodes[0] );
-				if ( false !== $dom_node ) {
-					$text = (string) $dom_node->textContent;
+					if ( count( $grouped ) >= self::IMPORT_FLUSH ) {
+						$this->persist_updates( $grouped, $code, $saved );
+						$grouped = array();
+						if ( function_exists( 'wp_cache_flush_runtime' ) ) {
+							wp_cache_flush_runtime();
+						}
+					}
 				}
+			} elseif ( \XMLReader::END_ELEMENT === $reader->nodeType && 'file' === $reader->localName && '' !== $code && $reader->depth === $file_depth ) {
+				break;
 			}
 
-			if ( '' === $text ) {
-				continue;
-			}
-
-			if ( ! isset( $grouped[ $post_id ] ) ) {
-				$grouped[ $post_id ] = array();
-			}
-
-			$grouped[ $post_id ][ $field_name ] = $text;
+			$more = $skip ? $reader->next() : $reader->read();
 		}
 
-		return $grouped;
+		$damaged = false;
+		foreach ( libxml_get_errors() as $error ) {
+			$damaged = $damaged || $error->level >= LIBXML_ERR_ERROR;
+		}
+		$unreadable = '' === $code && $damaged;
+		$reader->close();
+		libxml_clear_errors();
+		libxml_use_internal_errors( $previous );
+
+		if ( $unreadable ) {
+			wp_die( esc_html__( 'Не вдалося прочитати файл. Перевірте, що це файл .xlf від перекладача.', 'factorial2000-translator' ), '', array( 'back_link' => true ) );
+		}
+
+		if ( '' !== $code && array() !== $grouped ) {
+			$this->persist_updates( $grouped, $code, $saved );
+		}
+
+		return array( count( $saved ), $code, $damaged );
 	}
 
 	/**
@@ -527,13 +697,13 @@ class Exchange {
 	 * languages, including disabled ones, are kept). The Posts save-time
 	 * merge is paused because the values are already complete.
 	 *
-	 * @since 1.0.0
-	 * @param array<int, array<string, string>> $grouped Post ID => field => target text.
+	 * @since 1.1.0
+	 * @param array<int, array<string, string>> $grouped     Post ID => field => target text.
 	 * @param string                            $target_code Target language code.
-	 * @return int Number of updated posts.
+	 * @param array<int, true>                  $saved       IDs of saved posts (updated).
+	 * @return void
 	 */
-	private function persist_import_updates( $grouped, $target_code ) {
-		$imported  = 0;
+	private function persist_updates( $grouped, $target_code, array &$saved ) {
 		$meta_keys = $this->get_exchange_meta_keys();
 
 		foreach ( $grouped as $post_id => $fields ) {
@@ -548,16 +718,14 @@ class Exchange {
 
 			foreach ( $fields as $field_name => $text ) {
 				if ( in_array( $field_name, $meta_keys, true ) ) {
-					$current              = get_post_meta( $post_id, $field_name, true );
-					$meta[ $field_name ]  = Strings::merge( is_string( $current ) ? $current : '', $text, $target_code );
+					$current             = get_post_meta( $post_id, $field_name, true );
+					$meta[ $field_name ] = Strings::merge( is_string( $current ) ? $current : '', $text, $target_code );
 					continue;
 				}
 
 				$current               = isset( $existing->{$field_name} ) ? (string) $existing->{$field_name} : '';
 				$update[ $field_name ] = Strings::merge( $current, $text, $target_code );
 			}
-
-			$saved = false;
 
 			if ( count( $update ) > 1 ) {
 				Posts::pause_merge( true );
@@ -567,29 +735,40 @@ class Exchange {
 					Posts::pause_merge( false );
 				}
 
-				$saved = ! is_wp_error( $result ) && 0 !== $result;
+				if ( ! is_wp_error( $result ) && 0 !== $result ) {
+					$saved[ (int) $post_id ] = true;
+				}
 			}
 
 			foreach ( $meta as $meta_key => $value ) {
 				// update_post_meta() expects slashed data (core unslashes it).
 				update_post_meta( $post_id, $meta_key, wp_slash( $value ) );
-				$saved = true;
-			}
-
-			if ( $saved ) {
-				++$imported;
+				$saved[ (int) $post_id ] = true;
 			}
 		}
+	}
 
-		return $imported;
+	/**
+	 * Persist grouped updates and count the posts saved.
+	 *
+	 * @since 1.0.0
+	 * @param array<int, array<string, string>> $grouped     Post ID => field => target text.
+	 * @param string                            $target_code Target language code.
+	 * @return int Number of updated posts.
+	 */
+	private function persist_import_updates( $grouped, $target_code ) {
+		$saved = array();
+		$this->persist_updates( $grouped, $target_code, $saved );
+
+		return count( $saved );
 	}
 
 	/**
 	 * Handle XLIFF import (admin-post action f2000tr_import).
 	 *
 	 * Merges only the file's target language into existing ML strings;
-	 * other languages are left untouched. Groups trans-units by post ID so
-	 * each post is saved with a single wp_update_post() call.
+	 * other languages are left untouched. Any file size works: the file is read
+	 * as a stream and posts are saved in steps.
 	 *
 	 * @since 1.0.0
 	 * @return void
@@ -617,31 +796,33 @@ class Exchange {
 		}
 
 		$tmp_path  = (string) $uploaded['tmp_name'];
-		$file_name = sanitize_file_name( (string) wp_unslash( $uploaded['name'] ) );
-		$extension = strtolower( (string) pathinfo( $file_name, PATHINFO_EXTENSION ) );
+		// Not sanitize_file_name(): it renames "x.xlf.gz" to "x.xlf_.gz" (double-extension guard).
+		$file_name = strtolower( wp_basename( (string) wp_unslash( $uploaded['name'] ) ) );
+		$extension = (string) pathinfo( $file_name, PATHINFO_EXTENSION );
+
+		if ( 'gz' === $extension ) {
+			$extension = (string) pathinfo( substr( $file_name, 0, -3 ), PATHINFO_EXTENSION );
+		}
 
 		if ( ! in_array( $extension, self::EXCHANGE_EXTENSIONS, true ) ) {
-			wp_die( esc_html__( 'Потрібен файл .xlf, .xliff або .xml.', 'factorial2000-translator' ), '', array( 'back_link' => true ) );
+			wp_die( esc_html__( 'Потрібен файл .xlf, .xliff, .xml або їхня стиснена версія .gz.', 'factorial2000-translator' ), '', array( 'back_link' => true ) );
 		}
 
 		if ( ! is_uploaded_file( $tmp_path ) ) {
 			wp_die( esc_html__( 'Файл не завантажився. Спробуйте ще раз.', 'factorial2000-translator' ), '', array( 'back_link' => true ) );
 		}
 
-		$doc = $this->load_import_document( $tmp_path );
-
-		list( $file_node, $target_code ) = $this->select_import_file( $doc, Languages::get_languages() );
-		if ( null === $file_node ) {
+		list( $imported, $target_code, $damaged ) = $this->import_file( $tmp_path );
+		if ( '' === $target_code ) {
 			wp_die( esc_html__( 'У файлі не вказано мову перекладу або її немає серед мов сайту.', 'factorial2000-translator' ), '', array( 'back_link' => true ) );
 		}
 
-		$grouped  = $this->collect_import_updates( $file_node );
-		$imported = $this->persist_import_updates( $grouped, $target_code );
-
 		wp_safe_redirect(
 			add_query_arg(
-				'f2000tr_imported',
-				$imported,
+				array(
+					'f2000tr_imported' => $imported,
+					'f2000tr_damaged'  => $damaged ? 1 : 0,
+				),
 				admin_url( 'admin.php?page=f2000tr-exchange' )
 			)
 		);

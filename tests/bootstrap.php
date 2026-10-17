@@ -573,8 +573,14 @@ if ( ! function_exists( 'wp_update_post' ) ) {
 		}
 		if ( isset( $postarr['ID'] ) ) {
 			$id = (int) $postarr['ID'];
-			$old = isset( $GLOBALS['f2000tr_test_posts'][ $id ] ) ? (array) $GLOBALS['f2000tr_test_posts'][ $id ] : array( 'ID' => $id );
-			$GLOBALS['f2000tr_test_posts'][ $id ] = array_merge( $old, $postarr );
+			$old = isset( $GLOBALS['f2000tr_test_posts'][ $id ] ) ? $GLOBALS['f2000tr_test_posts'][ $id ] : array( 'ID' => $id );
+			if ( is_object( $old ) ) { // Like core: the post stays a post object.
+				foreach ( $postarr as $key => $value ) {
+					$old->{$key} = $value;
+				}
+				return $id;
+			}
+			$GLOBALS['f2000tr_test_posts'][ $id ] = array_merge( (array) $old, $postarr );
 			return $id;
 		}
 		$id = empty( $GLOBALS['f2000tr_test_posts'] ) ? 1 : ( max( array_keys( $GLOBALS['f2000tr_test_posts'] ) ) + 1 );

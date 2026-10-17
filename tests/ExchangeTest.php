@@ -107,6 +107,35 @@ namespace F2000TR\Tests {
             return $ref->invokeArgs( $obj, $args );
         }
 
+        /**
+         * An XLIFF file with the given units (target language uk unless told otherwise).
+         */
+        private function xliff( string $units_xml, string $target = 'uk' ): string {
+            return '<?xml version="1.0" encoding="UTF-8"?>' . "\n"
+                . '<xliff version="1.2">'
+                . '<file original="factorial2000-translator" source-language="en" target-language="' . $target . '" datatype="html">'
+                . '<body>' . $units_xml . '</body></file></xliff>';
+        }
+
+        /**
+         * Import XML through the streaming reader.
+         *
+         * @return array{0: int, 1: string, 2: bool} Posts saved, target language, damaged.
+         */
+        private function run_import( string $xml, bool $gzip = false ): array {
+            $path = tempnam( sys_get_temp_dir(), 'f2000tr' );
+            file_put_contents( $path, $gzip ? gzencode( $xml ) : $xml );
+            try {
+                return $this->call_private( $this->exchange(), 'import_file', array( $path ) );
+            } finally {
+                unlink( $path );
+            }
+        }
+
+        private function unit( string $id, string $target ): string {
+            return '<trans-unit id="' . $id . '"><source>x</source><target>' . $target . '</target></trans-unit>';
+        }
+
         private function put_post_object( int $id, array $fields ): void {
             $GLOBALS['f2000tr_test_posts'][ $id ] = (object) array_merge(
                 array( 'ID' => $id, 'post_type' => 'post' ),
@@ -125,68 +154,184 @@ namespace F2000TR\Tests {
             return isset( $stored[ $field ] ) ? (string) $stored[ $field ] : '';
         }
 
-        private function xliff_doc( string $units_xml, string $target = 'uk' ): \SimpleXMLElement {
-            $xml = '<?xml version="1.0" encoding="UTF-8"?>' . "\n"
-                . '<xliff version="1.2">'
-                . '<file original="factorial2000-translator" source-language="en" target-language="' . $target . '" datatype="html">'
-                . '<body>' . $units_xml . '</body></file></xliff>';
-            $doc = simplexml_load_string( $xml );
-            $this->assertNotFalse( $doc, 'XLIFF fixture must parse' );
-            return $doc;
+        public function test_import_reads_a_valid_unit_and_merges_the_language(): void {
+            $this->put_post_object( 12, array( 'post_title' => '[:en]Hello[:uk]Привіт[:]', 'post_content' => '[:en]Body[:uk]Тіло[:]' ) );
+
+            list( $imported, $code ) = $this->run_import( $this->xliff( $this->unit( 'post-12-post_title', 'Вітаю' ) ) );
+
+            $this->assertSame( array( 1, 'uk' ), array( $imported, $code ) );
+            $this->assertSame( '[:en]Hello[:uk]Вітаю[:]', $this->stored_field( 12, 'post_title' ) );
+            $this->assertSame( '[:en]Body[:uk]Тіло[:]', $this->stored_field( 12, 'post_content' ), 'Fields without a unit stay as they were.' );
         }
 
-        /**
-         * First <file> node of a fixture (collect_import_updates takes one file).
-         *
-         * @param \SimpleXMLElement $doc Parsed document.
-         * @return \SimpleXMLElement
-         */
-        private function file_node( \SimpleXMLElement $doc ): \SimpleXMLElement {
-            $nodes = $doc->xpath( '//*[local-name()="file"]' );
-            $this->assertIsArray( $nodes );
-            $this->assertArrayHasKey( 0, $nodes );
-            return $nodes[0];
-        }
-
-        public function test_collect_parses_valid_trans_unit_id(): void {
-            $this->put_post_object(
-                12,
-                array(
-                    'post_title'   => '[:en]Hello[:uk]Привіт[:]',
-                    'post_content' => '[:en]Body[:uk]Тіло[:]',
-                    'post_excerpt' => '',
-                )
-            );
-            $doc = $this->xliff_doc(
-                '<trans-unit id="post-12-post_title"><source>Hello</source><target>Вітаю</target></trans-unit>'
-            );
-            $grouped = $this->call_private( $this->exchange(), 'collect_import_updates', array( $this->file_node( $doc ) ) );
-            $this->assertSame( 'Вітаю', $grouped[12]['post_title'] );
-        }
-
-        public function test_collect_skips_broken_ids_unknown_fields_and_empty_targets(): void {
+        public function test_import_skips_broken_ids_unknown_fields_and_empty_targets(): void {
             $this->put_post_object( 12, array( 'post_title' => '[:en]Hello[:uk]Привіт[:]' ) );
-            $doc = $this->xliff_doc(
-                '<trans-unit id="garbage"><source>x</source><target>y</target></trans-unit>'
-                . '<trans-unit id="post-abc-post_title"><source>x</source><target>y</target></trans-unit>'
-                . '<trans-unit id="post-0-post_title"><source>x</source><target>y</target></trans-unit>'
-                . '<trans-unit id="post-12-badfield"><source>x</source><target>y</target></trans-unit>'
-                . '<trans-unit id="post-12-post_title"><source>Hello</source><target></target></trans-unit>'
+            $units = $this->unit( 'garbage', 'y' )
+                . $this->unit( 'post-abc-post_title', 'y' )
+                . $this->unit( 'post-0-post_title', 'y' )
+                . $this->unit( 'post-12-badfield', 'y' )
+                . $this->unit( 'post-12-post_title', '' )
                 . '<trans-unit id="post-12-post_content"><source>Body</source></trans-unit>'
-                . '<trans-unit id="post-999-post_title"><source>x</source><target>y</target></trans-unit>'
-            );
-            $grouped = $this->call_private( $this->exchange(), 'collect_import_updates', array( $this->file_node( $doc ) ) );
-            $this->assertSame( array(), $grouped );
+                . $this->unit( 'post-999-post_title', 'y' );
+
+            list( $imported ) = $this->run_import( $this->xliff( $units ) );
+
+            $this->assertSame( 0, $imported );
+            $this->assertSame( '[:en]Hello[:uk]Привіт[:]', $this->stored_field( 12, 'post_title' ) );
         }
 
-        public function test_collect_skips_foreign_post_type(): void {
+        public function test_import_skips_foreign_post_type(): void {
             $this->put_post_object( 13, array( 'post_type' => 'event', 'post_title' => '[:en]E[:uk]П[:]' ) );
-            $doc = $this->xliff_doc(
-                '<trans-unit id="post-13-post_title"><source>E</source><target>Ціль</target></trans-unit>'
-            );
-            $grouped = $this->call_private( $this->exchange(), 'collect_import_updates', array( $this->file_node( $doc ) ) );
-            $this->assertArrayNotHasKey( 13, $grouped );
-            $this->assertSame( array(), $grouped );
+
+            list( $imported ) = $this->run_import( $this->xliff( $this->unit( 'post-13-post_title', 'Ціль' ) ) );
+
+            $this->assertSame( 0, $imported );
+            $this->assertSame( '[:en]E[:uk]П[:]', $this->stored_field( 13, 'post_title' ) );
+        }
+
+        public function test_import_uses_first_file_with_enabled_language_and_scopes_units(): void {
+            $this->put_post_object( 12, array( 'post_title' => '[:en]Hello[:]' ) );
+            $xml = '<?xml version="1.0" encoding="UTF-8"?>'
+                . '<xliff version="1.2">'
+                . '<file source-language="en" target-language="xx"><body>' . $this->unit( 'post-12-post_title', 'SKIPPED' ) . '</body></file>'
+                . '<file source-language="en" target-language="uk_UA"><body>' . $this->unit( 'post-12-post_title', 'ПРИВІТ-УК' ) . '</body></file>'
+                . '<file source-language="en" target-language="en-US"><body>' . $this->unit( 'post-12-post_title', 'HELLO-EN' ) . '</body></file>'
+                . '</xliff>';
+
+            list( $imported, $code ) = $this->run_import( $xml );
+
+            $this->assertSame( 'uk', $code, 'uk_UA must match the enabled uk code.' );
+            $this->assertSame( 1, $imported );
+            $title = $this->stored_field( 12, 'post_title' );
+            $this->assertStringContainsString( 'ПРИВІТ-УК', $title );
+            $this->assertStringNotContainsString( 'HELLO-EN', $title, 'Units of the other file must not leak into the import.' );
+            $this->assertStringNotContainsString( 'SKIPPED', $title );
+        }
+
+        public function test_import_reports_no_language_when_no_file_matches(): void {
+            $this->put_post_object( 12, array( 'post_title' => '[:en]Hello[:]' ) );
+
+            $this->assertSame( array( 0, '' ), array_slice( $this->run_import( $this->xliff( $this->unit( 'post-12-post_title', 'x' ), 'xx' ) ), 0, 2 ) );
+            $this->assertSame( '[:en]Hello[:]', $this->stored_field( 12, 'post_title' ) );
+        }
+
+        public function test_import_of_an_empty_first_file_does_not_borrow_units_from_the_next(): void {
+            $this->put_post_object( 12, array( 'post_title' => '[:en]Hello[:]' ) );
+            $xml = '<?xml version="1.0" encoding="UTF-8"?><xliff version="1.2">'
+                . '<file source-language="en" target-language="uk"/>'
+                . '<file source-language="en" target-language="fr"><body>' . $this->unit( 'post-12-post_title', 'SALUT' ) . '</body></file></xliff>';
+
+            $this->assertSame( array( 0, 'uk' ), array_slice( $this->run_import( $xml ), 0, 2 ) );
+            $this->assertSame( '[:en]Hello[:]', $this->stored_field( 12, 'post_title' ) );
+        }
+
+        public function test_import_reads_text_inside_inline_target_elements(): void {
+            $this->put_post_object( 12, array( 'post_title' => '[:en]Hello world[:]' ) );
+
+            $this->run_import( $this->xliff( '<trans-unit id="post-12-post_title"><source>Hello world</source><target>Hello <g id="1">bold</g> &amp; more</target></trans-unit>' ) );
+
+            $this->assertSame( '[:en]Hello world[:uk]Hello bold & more[:]', $this->stored_field( 12, 'post_title' ) );
+        }
+
+        public function test_import_keeps_what_it_read_and_reports_a_file_cut_off_midway(): void {
+            $this->put_post_object( 12, array( 'post_title' => '[:en]Hello[:]' ) );
+            $this->put_post_object( 13, array( 'post_title' => '[:en]World[:]' ) );
+            $filler = '';
+            for ( $i = 100; $i < 400; $i++ ) { // Past the parser's first chunk, as with a real cut-off download.
+                $filler .= $this->unit( 'post-' . $i . '-post_title', 'x' );
+            }
+            $xml = $this->xliff( $this->unit( 'post-12-post_title', 'Привіт' ) . $filler . '<trans-unit id="post-13-post_title"><source>World</source><target>Світ' );
+
+            list( $imported, $code, $damaged ) = $this->run_import( $xml );
+
+            $this->assertSame( array( 1, 'uk', true ), array( $imported, $code, $damaged ) );
+            $this->assertSame( '[:en]Hello[:uk]Привіт[:]', $this->stored_field( 12, 'post_title' ) );
+            $this->assertSame( '[:en]World[:]', $this->stored_field( 13, 'post_title' ), 'A unit cut off in the middle is not applied.' );
+        }
+
+        public function test_import_of_a_healthy_file_is_not_reported_damaged(): void {
+            $this->put_post_object( 12, array( 'post_title' => '[:en]Hello[:]' ) );
+            $this->assertFalse( $this->run_import( $this->xliff( $this->unit( 'post-12-post_title', 'Привіт' ) ) )[2] );
+        }
+
+        public function test_import_reads_html_with_entities_inside_cdata_and_many_units_after_it(): void {
+            $this->put_post_object( 12, array( 'post_content' => '[:en]Body[:]' ) );
+            $this->put_post_object( 13, array( 'post_title' => '[:en]Next[:]' ) );
+            $html  = '<article data-x="1"> <p>Текст <strong>CoolMax</strong>, з&#039;єднання&nbsp;тут</p> </article> <table><tr><td>S</td></tr></table>';
+            $units = '<trans-unit id="post-12-post_content"><source><![CDATA[]]></source><target><![CDATA[' . $html . ']]></target></trans-unit>'
+                . $this->unit( 'post-13-post_title', 'Далі' );
+
+            list( $imported ) = $this->run_import( $this->xliff( $units ) );
+
+            $this->assertSame( 2, $imported );
+            $this->assertSame( '[:en]Body[:uk]' . $html . '[:]', stripslashes( $this->stored_field( 12, 'post_content' ) ), 'CDATA is taken literally, entities included.' ); // The stub stores slashed data.
+            $this->assertSame( '[:en]Next[:uk]Далі[:]', $this->stored_field( 13, 'post_title' ) );
+        }
+
+        public function test_import_reads_a_gzip_file_as_it_is(): void {
+            $this->put_post_object( 12, array( 'post_title' => '[:en]Hello[:]' ) );
+
+            list( $imported, $code ) = $this->run_import( $this->xliff( $this->unit( 'post-12-post_title', 'Привіт' ) ), true );
+
+            $this->assertSame( array( 1, 'uk' ), array( $imported, $code ) );
+            $this->assertSame( '[:en]Hello[:uk]Привіт[:]', $this->stored_field( 12, 'post_title' ) );
+        }
+
+        public function test_import_has_no_limit_on_the_number_of_posts(): void {
+            $units = '';
+            for ( $id = 1; $id <= 750; $id++ ) {
+                $this->put_post_object( $id, array( 'post_title' => '[:en]T' . $id . '[:]' ) );
+                $units .= $this->unit( 'post-' . $id . '-post_title', 'П' . $id );
+            }
+
+            list( $imported ) = $this->run_import( $this->xliff( $units ) );
+
+            $this->assertSame( 750, $imported, 'Posts beyond the first batches must be saved too.' );
+            $this->assertSame( '[:en]T1[:uk]П1[:]', $this->stored_field( 1, 'post_title' ) );
+            $this->assertSame( '[:en]T750[:uk]П750[:]', $this->stored_field( 750, 'post_title' ) );
+        }
+
+        public function test_import_counts_a_post_once_when_its_units_are_far_apart(): void {
+            $total = 250; // More than one flush between the two units of post 1.
+            for ( $id = 1; $id <= $total; $id++ ) {
+                $this->put_post_object( $id, array( 'post_title' => '[:en]T' . $id . '[:]', 'post_excerpt' => '[:en]E' . $id . '[:]' ) );
+            }
+            $units = $this->unit( 'post-1-post_title', 'ТТ' );
+            for ( $id = 2; $id <= $total; $id++ ) {
+                $units .= $this->unit( 'post-' . $id . '-post_title', 'П' . $id );
+            }
+            $units .= $this->unit( 'post-1-post_excerpt', 'ЕЕ' );
+
+            list( $imported ) = $this->run_import( $this->xliff( $units ) );
+
+            $this->assertSame( $total, $imported );
+            $this->assertSame( '[:en]T1[:uk]ТТ[:]', $this->stored_field( 1, 'post_title' ) );
+            $this->assertSame( '[:en]E1[:uk]ЕЕ[:]', $this->stored_field( 1, 'post_excerpt' ) );
+        }
+
+        public function test_import_reads_meta_units_only_when_the_key_is_enabled(): void {
+            $this->put_post_object( 12, array( 'post_title' => '[:en]Hello[:]' ) );
+            $this->put_meta( 12, 'rank_math_title', 'Buy' );
+            $xml = $this->xliff( $this->unit( 'post-12-rank_math_title', 'Купити' ) );
+
+            $this->assertSame( 0, $this->run_import( $xml )[0] );
+            $this->assertSame( 'Buy', $this->stored_meta( 12, 'rank_math_title' ) );
+
+            $this->enable_meta( array( 'rank_math_title' ) );
+            $this->assertSame( 1, $this->run_import( $xml )[0] );
+            $this->assertSame( '[:en]Buy[:uk]Купити[:]', $this->stored_meta( 12, 'rank_math_title' ) );
+        }
+
+        public function test_export_has_no_limit_on_the_number_of_posts(): void {
+            $posts = array();
+            for ( $id = 1; $id <= 1200; $id++ ) {
+                $posts[] = (object) array( 'ID' => $id, 'post_type' => 'post', 'post_title' => '[:en]T[:uk]Т[:]', 'post_content' => '', 'post_excerpt' => '' );
+            }
+
+            $xml = $this->call_private( $this->exchange(), 'build_xliff_document', array( $posts, 'en', 'uk' ) );
+
+            $this->assertSame( 3600, substr_count( $xml, '<trans-unit ' ), 'Three units per post, all 1200 posts.' );
+            $this->assertNotFalse( simplexml_load_string( $xml ) );
         }
 
         public function test_persist_merges_target_language_and_keeps_others(): void {
@@ -197,13 +342,11 @@ namespace F2000TR\Tests {
                     'post_content' => '[:en]Body[:uk]Тіло[:]',
                 )
             );
-            $exchange = $this->exchange();
-            $doc      = $this->xliff_doc(
-                '<trans-unit id="post-12-post_title"><source>Hello</source><target>Вітаю</target></trans-unit>'
-                . '<trans-unit id="post-12-post_content"><source>Body</source><target>Текст</target></trans-unit>'
+            $imported = $this->call_private(
+                $this->exchange(),
+                'persist_import_updates',
+                array( array( 12 => array( 'post_title' => 'Вітаю', 'post_content' => 'Текст' ) ), 'uk' )
             );
-            $grouped  = $this->call_private( $exchange, 'collect_import_updates', array( $this->file_node( $doc ) ) );
-            $imported = $this->call_private( $exchange, 'persist_import_updates', array( $grouped, 'uk' ) );
 
             $this->assertSame( 1, $imported );
             $title = $this->stored_field( 12, 'post_title' );
@@ -294,20 +437,6 @@ namespace F2000TR\Tests {
             $this->assertStringContainsString( 'id="post-9-rank_math_focus_keyword"', $xml );
             $this->assertStringContainsString( '<target><![CDATA[наколінники, захист]]></target>', $xml );
             $this->assertStringNotContainsString( 'rank_math_description', $xml, 'An empty field has nothing to translate.' );
-        }
-
-        public function test_collect_reads_meta_units_only_when_the_key_is_enabled(): void {
-            $this->put_post_object( 12, array( 'post_title' => 'Hello' ) );
-            $doc  = $this->xliff_doc( '<trans-unit id="post-12-rank_math_title"><source>a</source><target>Назва</target></trans-unit>' );
-            $node = $this->file_node( $doc );
-
-            $this->assertSame( array(), $this->call_private( $this->exchange(), 'collect_import_updates', array( $node ) ) );
-
-            $this->enable_meta( array( 'rank_math_title' ) );
-            $this->assertSame(
-                array( 12 => array( 'rank_math_title' => 'Назва' ) ),
-                $this->call_private( $this->exchange(), 'collect_import_updates', array( $node ) )
-            );
         }
 
         public function test_persist_merges_meta_into_the_target_language_and_keeps_the_rest(): void {
@@ -414,39 +543,6 @@ namespace F2000TR\Tests {
 
             $this->assertStringContainsString( '<![CDATA[abc]]>', $xml );
             $this->assertNotFalse( simplexml_load_string( $xml ) );
-        }
-
-        public function test_select_import_file_uses_first_file_with_enabled_language_and_scopes_units(): void {
-            $this->put_post_object( 12, array( 'post_title' => '[:en]Hello[:]' ) );
-            $xml = '<?xml version="1.0" encoding="UTF-8"?>'
-                . '<xliff version="1.2">'
-                . '<file source-language="en" target-language="uk_UA"><body>'
-                . '<trans-unit id="post-12-post_title"><source>Hello</source><target>ПРИВІТ-УК</target></trans-unit>'
-                . '</body></file>'
-                . '<file source-language="en" target-language="en-US"><body>'
-                . '<trans-unit id="post-12-post_title"><source>Hello</source><target>HELLO-EN</target></trans-unit>'
-                . '</body></file>'
-                . '</xliff>';
-            $doc = simplexml_load_string( $xml );
-            $this->assertNotFalse( $doc );
-
-            $exchange = $this->exchange();
-            list( $file, $code ) = $this->call_private( $exchange, 'select_import_file', array( $doc, \F2000TR\Languages::get_languages() ) );
-
-            $this->assertSame( 'uk', $code, 'uk_UA must match the enabled uk code.' );
-            $this->assertInstanceOf( \SimpleXMLElement::class, $file );
-
-            $grouped = $this->call_private( $exchange, 'collect_import_updates', array( $file ) );
-            $this->assertSame( 'ПРИВІТ-УК', $grouped[12]['post_title'], 'Units of the other file must not leak into the import.' );
-        }
-
-        public function test_collect_reads_text_inside_inline_target_elements(): void {
-            $this->put_post_object( 12, array( 'post_title' => '[:en]Hello world[:]' ) );
-            $doc = $this->xliff_doc(
-                '<trans-unit id="post-12-post_title"><source>Hello world</source><target>Hello <g id="1">bold</g> &amp; more</target></trans-unit>'
-            );
-            $grouped = $this->call_private( $this->exchange(), 'collect_import_updates', array( $this->file_node( $doc ) ) );
-            $this->assertSame( 'Hello bold & more', $grouped[12]['post_title'] );
         }
 
         public function test_escape_cdata_segment_fallback_removes_invalid_utf8(): void {
