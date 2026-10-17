@@ -337,13 +337,11 @@ class Exchange {
 				$xml      .= $this->build_trans_unit( $post_id, $field_name, $raw_value, $source_code, $target_code );
 			}
 
+			// Empty fields too: the file then lists every field a post has, so a
+			// translator or an agent can also write the ones that are still blank.
 			foreach ( $meta_keys as $meta_key ) {
 				$raw_value = get_post_meta( $post_id, $meta_key, true );
-				// Nothing to translate when the main-language field is empty.
-				if ( ! is_string( $raw_value ) || '' === trim( $raw_value ) ) {
-					continue;
-				}
-				$xml .= $this->build_trans_unit( $post_id, $meta_key, $raw_value, $source_code, $target_code );
+				$xml      .= $this->build_trans_unit( $post_id, $meta_key, is_string( $raw_value ) ? $raw_value : '', $source_code, $target_code );
 			}
 		}
 
