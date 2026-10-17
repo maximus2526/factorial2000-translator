@@ -1,0 +1,6 @@
+# Keep development files out of "Download ZIP" / git archive, so the archive is the plugin only.
+/tests export-ignore
+/phpunit.xml export-ignore
+/.gitignore export-ignore
+/.gitattributes export-ignore
+/README.md export-ignore

@@ -1,0 +1,132 @@
+<?php
+/**
+ * "Експорт та імпорт" page: file for a translator (XLIFF) and back.
+ *
+ * Loaded from F2000TR\Exchange::render_page().
+ *
+ * @package Factorial2000_Translator
+ */
+
+defined( 'ABSPATH' ) || exit;
+
+use F2000TR\Languages;
+
+if ( ! current_user_can( 'manage_options' ) ) {
+	wp_die( esc_html__( 'Недостатньо прав.', 'factorial2000-translator' ) );
+}
+
+$f2000tr_tab       = 'files';
+$f2000tr_languages = Languages::get_languages();
+$f2000tr_main      =Languages::get_default_language();
+$f2000tr_target    = key( array_diff_key( $f2000tr_languages, array( $f2000tr_main => true ) ) );
+$f2000tr_types     = array();
+
+foreach ( Languages::post_types() as $f2000tr_slug ) {
+	$f2000tr_object = get_post_type_object( $f2000tr_slug );
+	if ( $f2000tr_object ) {
+		$f2000tr_types[ $f2000tr_slug ] = (string) $f2000tr_object->labels->name;
+	}
+}
+
+// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- read-only status flag after redirect.
+$f2000tr_imported = isset( $_GET['f2000tr_imported'] ) ? absint( wp_unslash( $_GET['f2000tr_imported'] ) ) : null;
+?>
+<div class="wrap f2000tr-page">
+	<h1 class="f2000tr-page__title"><?php esc_html_e( 'Factorial2000 Translator – Експорт та імпорт', 'factorial2000-translator' ); ?></h1>
+	<?php require __DIR__ . '/exchange-tabs.php'; ?>
+
+	<?php if ( null !== $f2000tr_imported ) : ?>
+		<div class="notice notice-success is-dismissible">
+			<p>
+				<?php
+				/* translators: %d: number of updated posts */
+				printf( esc_html__( 'Готово. Оновлено записів: %d.', 'factorial2000-translator' ), (int) $f2000tr_imported );
+				?>
+			</p>
+		</div>
+	<?php endif; ?>
+
+	<div class="f2000tr-layout">
+		<div class="f2000tr-layout__main">
+			<section class="f2000tr-panel">
+				<header class="f2000tr-panel__head"><h2 class="f2000tr-panel__title"><?php esc_html_e( 'Крок 1. Файл для перекладача', 'factorial2000-translator' ); ?></h2></header>
+				<div class="f2000tr-panel__body">
+					<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
+						<input type="hidden" name="action" value="f2000tr_export">
+						<?php wp_nonce_field( 'f2000tr_nonce', 'f2000tr_nonce' ); ?>
+						<table class="form-table" role="presentation">
+							<tr>
+								<th scope="row"><label for="f2000tr-source"><?php esc_html_e( 'З мови', 'factorial2000-translator' ); ?></label></th>
+								<td>
+									<select name="source" id="f2000tr-source">
+										<?php foreach ( $f2000tr_languages as $f2000tr_code => $f2000tr_language ) : ?>
+											<option value="<?php echo esc_attr( $f2000tr_code ); ?>" <?php selected( $f2000tr_code, $f2000tr_main ); ?>><?php echo esc_html( $f2000tr_language['name'] ); ?></option>
+										<?php endforeach; ?>
+									</select>
+								</td>
+							</tr>
+							<tr>
+								<th scope="row"><label for="f2000tr-target"><?php esc_html_e( 'На мову', 'factorial2000-translator' ); ?></label></th>
+								<td>
+									<select name="target" id="f2000tr-target">
+										<?php foreach ( $f2000tr_languages as $f2000tr_code => $f2000tr_language ) : ?>
+											<option value="<?php echo esc_attr( $f2000tr_code ); ?>" <?php selected( $f2000tr_code, $f2000tr_target ); ?>><?php echo esc_html( $f2000tr_language['name'] ); ?></option>
+										<?php endforeach; ?>
+									</select>
+								</td>
+							</tr>
+							<tr>
+								<th scope="row"><label for="f2000tr-post-type"><?php esc_html_e( 'Що перекладати', 'factorial2000-translator' ); ?></label></th>
+								<td>
+									<select name="post_type" id="f2000tr-post-type">
+										<?php foreach ( $f2000tr_types as $f2000tr_slug => $f2000tr_label ) : ?>
+											<option value="<?php echo esc_attr( $f2000tr_slug ); ?>"><?php echo esc_html( $f2000tr_label ); ?></option>
+										<?php endforeach; ?>
+									</select>
+									<p class="description"><?php esc_html_e( 'До 500 опублікованих записів: назва, текст і короткий опис.', 'factorial2000-translator' ); ?></p>
+								</td>
+							</tr>
+						</table>
+						<?php submit_button( __( 'Завантажити файл', 'factorial2000-translator' ), 'primary', 'f2000tr_export_submit', false ); ?>
+					</form>
+				</div>
+			</section>
+
+			<section class="f2000tr-panel">
+				<header class="f2000tr-panel__head"><h2 class="f2000tr-panel__title"><?php esc_html_e( 'Крок 2. Готовий переклад', 'factorial2000-translator' ); ?></h2></header>
+				<div class="f2000tr-panel__body">
+					<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" enctype="multipart/form-data">
+						<input type="hidden" name="action" value="f2000tr_import">
+						<?php wp_nonce_field( 'f2000tr_nonce', 'f2000tr_nonce' ); ?>
+						<table class="form-table" role="presentation">
+							<tr>
+								<th scope="row"><label for="f2000tr-xliff"><?php esc_html_e( 'Файл від перекладача', 'factorial2000-translator' ); ?></label></th>
+								<td>
+									<input type="file" name="f2000tr_xliff" id="f2000tr-xliff" accept=".xlf,.xliff,.xml" required>
+									<p class="description"><?php esc_html_e( 'Формат .xlf (XLIFF). Мова перекладу визначається з файлу.', 'factorial2000-translator' ); ?></p>
+								</td>
+							</tr>
+						</table>
+						<?php submit_button( __( 'Імпортувати переклад', 'factorial2000-translator' ), 'primary', 'f2000tr_import_submit', false ); ?>
+					</form>
+				</div>
+			</section>
+		</div>
+
+		<aside class="f2000tr-layout__aside">
+			<section class="f2000tr-panel">
+				<header class="f2000tr-panel__head"><h2 class="f2000tr-panel__title"><?php esc_html_e( 'Як це працює', 'factorial2000-translator' ); ?></h2></header>
+				<div class="f2000tr-panel__body">
+					<ol class="f2000tr-steps">
+						<li><?php esc_html_e( 'Завантажте файл і надішліть його перекладачу або в бюро перекладів.', 'factorial2000-translator' ); ?></li>
+						<li><?php esc_html_e( 'Перекладач відкриває його у своїй програмі (memoQ, Trados, Poedit, Smartcat) і повертає перекладений файл.', 'factorial2000-translator' ); ?></li>
+						<li><?php esc_html_e( 'Імпортуйте файл у кроці 2 — переклад з’явиться на сайті.', 'factorial2000-translator' ); ?></li>
+					</ol>
+					<div class="f2000tr-note">
+						<p><?php esc_html_e( 'Імпорт змінює лише мову перекладу. Тексти іншими мовами і порожні рядки файлу не чіпаються.', 'factorial2000-translator' ); ?></p>
+					</div>
+				</div>
+			</section>
+		</aside>
+	</div>
+</div>
