@@ -65,6 +65,13 @@ class Posts {
 		add_filter( 'get_the_excerpt', array( $this, 'filter_excerpt' ), self::READ_PRIORITY );
 		add_filter( 'get_post_metadata', array( $this, 'filter_meta' ), self::READ_PRIORITY, 4 );
 
+		// Readers that skip the_title / the_content: get_post_field(), and code (feeds,
+		// exports, themes) that reads $post->post_content of a query result.
+		foreach ( self::MERGED_FIELDS as $field ) {
+			add_filter( $field, array( $this, 'filter_field_display' ), self::READ_PRIORITY, 2 );
+		}
+		add_filter( 'the_posts', array( $this, 'filter_query_results' ), self::READ_PRIORITY );
+
 		add_filter( 'wp_insert_post_data', array( $this, 'merge_post_fields' ), self::SAVE_PRIORITY, 2 );
 
 		add_action( 'parse_query', array( $this, 'filter_by_language' ) );
@@ -96,6 +103,75 @@ class Posts {
 			}
 		}
 		return Strings::translate( $title );
+	}
+
+	/**
+	 * Translate a post field read through get_post_field() (display context).
+	 *
+	 * Raw in wp-admin and REST, where the editors need every language.
+	 *
+	 * @since 1.1.0
+	 * @param mixed $value   Field value.
+	 * @param int   $post_id Post ID (optional).
+	 * @return mixed
+	 */
+	public function filter_field_display( $value, $post_id = 0 ) {
+		if ( ! is_string( $value ) || $this->is_edit_context() ) {
+			return $value;
+		}
+		if ( $post_id ) {
+			$kind = get_post_type( (int) $post_id );
+			if ( $kind && ! $this->supports_kind( $kind ) ) {
+				return $value;
+			}
+		}
+
+		return Strings::translate( $value );
+	}
+
+	/**
+	 * Show query results in one language: title, content and excerpt of every
+	 * translatable post come out without [:xx] tags.
+	 *
+	 * The result gets translated copies: the objects in the post cache are never
+	 * touched, so get_post() still returns the stored text (the save-time merge
+	 * and the SEO checks rely on that). A save of a result object cannot damage
+	 * the other languages either: an unchanged field is recognised as the
+	 * displayed text and left alone, a changed one is merged into the current
+	 * language.
+	 *
+	 * @since 1.1.0
+	 * @param mixed $posts Query results.
+	 * @return mixed
+	 */
+	public function filter_query_results( $posts ) {
+		if ( ! is_array( $posts ) || $this->is_edit_context() ) {
+			return $posts;
+		}
+
+		foreach ( $posts as $index => $post ) {
+			if ( ! $post instanceof \WP_Post || ! $this->supports_kind( (string) $post->post_type ) ) {
+				continue;
+			}
+
+			$tagged = false;
+			foreach ( self::MERGED_FIELDS as $field ) {
+				$tagged = $tagged || ( isset( $post->{$field} ) && Strings::has_tags( $post->{$field} ) );
+			}
+			if ( ! $tagged ) {
+				continue;
+			}
+
+			$copy = clone $post; // The cache may hold this very instance.
+			foreach ( self::MERGED_FIELDS as $field ) {
+				if ( isset( $copy->{$field} ) && is_string( $copy->{$field} ) ) {
+					$copy->{$field} = Strings::translate( $copy->{$field} );
+				}
+			}
+			$posts[ $index ] = $copy;
+		}
+
+		return $posts;
 	}
 
 	/**

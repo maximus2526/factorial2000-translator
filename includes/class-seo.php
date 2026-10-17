@@ -111,7 +111,11 @@ class SEO {
 			if ( ! in_array( $object->post_type, Languages::post_types(), true ) ) {
 				return null;
 			}
-			return array( (string) $object->post_title, (string) $object->post_content, (string) $object->post_excerpt );
+			// A query result shows one language; get_post() by ID still has the stored tags.
+			$stored = $object->ID ? get_post( (int) $object->ID ) : null;
+			$source = $stored instanceof \WP_Post ? $stored : $object;
+
+			return array( (string) $source->post_title, (string) $source->post_content, (string) $source->post_excerpt );
 		}
 
 		if ( $object instanceof \WP_Term ) {

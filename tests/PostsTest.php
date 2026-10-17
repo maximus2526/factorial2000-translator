@@ -534,6 +534,83 @@ namespace F2000TR\Tests {
             $this->assert_language_group( $query->get( 'meta_query' ), 'en' );
         }
 
+        public function test_constructor_hooks_the_field_and_query_readers(): void {
+            $this->posts();
+            $filters = $GLOBALS['f2000tr_test_hooks']['filter'];
+            foreach ( array( 'post_title', 'post_content', 'post_excerpt', 'the_posts' ) as $hook ) {
+                $this->assertArrayHasKey( $hook, $filters, $hook . ' must be filtered.' );
+            }
+        }
+
+        public function test_filter_field_display_gives_one_language(): void {
+            $this->use_uk();
+            $this->seed_post( 301 );
+            $this->assertSame( 'Privit', $this->posts()->filter_field_display( self::TITLE_ML, 301 ) );
+            $this->assertSame( 'Privit', $this->posts()->filter_field_display( self::TITLE_ML ) );
+            $this->assertSame( 'Plain', $this->posts()->filter_field_display( 'Plain', 301 ) );
+        }
+
+        public function test_filter_field_display_leaves_other_kinds_admin_and_non_strings_alone(): void {
+            $this->use_uk();
+            $this->seed_post( 302, 'book' );
+            $this->assertSame( self::TITLE_ML, $this->posts()->filter_field_display( self::TITLE_ML, 302 ), 'Untranslatable post type.' );
+            $this->assertSame( 5, $this->posts()->filter_field_display( 5, 302 ) );
+            $this->assertNull( $this->posts()->filter_field_display( null ) );
+
+            $GLOBALS['f2000tr_test_is_admin'] = true;
+            $this->assertSame( self::TITLE_ML, $this->posts()->filter_field_display( self::TITLE_ML ), 'The editors need every language.' );
+        }
+
+        public function test_filter_query_results_translate_title_content_and_excerpt(): void {
+            $this->use_uk();
+            $post = $this->seed_post( 303, 'product', self::TITLE_ML, '[:en]Body[:uk]Tilo[:]', '[:en]Short[:uk]Kor[:]' );
+
+            $out = $this->posts()->filter_query_results( array( $post, 17 ) );
+
+            $this->assertSame( 'Privit', $out[0]->post_title );
+            $this->assertSame( 'Tilo', $out[0]->post_content );
+            $this->assertSame( 'Kor', $out[0]->post_excerpt );
+            $this->assertSame( 17, $out[1], 'Queries with fields=ids pass through.' );
+            $this->assertSame( self::TITLE_ML, $post->post_title, 'The instance the cache may hold keeps the stored text.' );
+            $this->assertNotSame( $post, $out[0] );
+        }
+
+        public function test_filter_query_results_keep_untagged_posts_as_they_are(): void {
+            $this->use_uk();
+            $plain = $this->seed_post( 307, 'post', 'Plain', 'Body', '' );
+
+            $out = $this->posts()->filter_query_results( array( $plain ) );
+
+            $this->assertSame( $plain, $out[0], 'Nothing to translate: no copy is made.' );
+        }
+
+        public function test_filter_query_results_skip_other_kinds_and_admin(): void {
+            $this->use_uk();
+            $book = $this->seed_post( 304, 'book', self::TITLE_ML );
+            $this->posts()->filter_query_results( array( $book ) );
+            $this->assertSame( self::TITLE_ML, $book->post_title );
+
+            $GLOBALS['f2000tr_test_is_admin'] = true;
+            $post = $this->seed_post( 305, 'post', self::TITLE_ML );
+            $this->posts()->filter_query_results( array( $post ) );
+            $this->assertSame( self::TITLE_ML, $post->post_title );
+
+            $this->assertSame( 'x', $this->posts()->filter_query_results( 'x' ) );
+        }
+
+        public function test_saving_a_translated_query_result_keeps_the_other_languages(): void {
+            $this->use_uk();
+            $stored = $this->seed_post( 306, 'post', self::TITLE_ML );
+            $result = $this->posts()->filter_query_results( array( clone $stored ) )[0]; // A feed or importer holds this object.
+
+            $out = $this->posts()->merge_post_fields(
+                array( 'post_title' => addslashes( $result->post_title ), 'post_type' => 'post', 'post_status' => 'publish' ),
+                array( 'ID' => 306, 'post_type' => 'post' )
+            );
+
+            $this->assertSame( self::TITLE_ML, stripslashes( $out['post_title'] ), 'The displayed text sent back unchanged must not replace the stored languages.' );
+        }
+
         public function test_filter_title_translates_supported_kind(): void {
             $this->seed_post( 201 );
             $this->use_uk();
