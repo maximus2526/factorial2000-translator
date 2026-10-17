@@ -404,6 +404,24 @@ namespace F2000TR\Tests {
 			$this->assertTrue( SEO::is_translated( $content_only, 'uk' ) );
 		}
 
+		public function test_is_translated_reads_the_stored_text_of_a_translated_query_result(): void {
+			// A query result already shows one language; the stored post still has the tags.
+			$GLOBALS['f2000tr_test_posts'][77] = new \WP_Post(
+				array(
+					'ID'           => 77,
+					'post_type'    => 'post',
+					'post_title'   => '[:en]Hello[:uk]Привіт[:]',
+					'post_content' => '[:en]Body[:uk]Тіло[:]',
+				)
+			);
+			$shown = new \WP_Post( array( 'ID' => 77, 'post_type' => 'post', 'post_title' => 'Hello', 'post_content' => 'Body' ) );
+			$this->assertTrue( SEO::is_translated( $shown, 'uk' ), 'Judged by the stored text, not by the displayed one.' );
+
+			$GLOBALS['f2000tr_test_posts'][77]->post_title   = '[:en]Hello[:]';
+			$GLOBALS['f2000tr_test_posts'][77]->post_content = '[:en]Body[:]';
+			$this->assertFalse( SEO::is_translated( $shown, 'uk' ) );
+		}
+
 		public function test_is_translated_ignores_unjudged_objects(): void {
 			$this->assertTrue( SEO::is_translated( null, 'uk' ) );
 			$this->assertTrue( SEO::is_translated( new \stdClass(), 'uk' ) );

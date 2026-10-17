@@ -20,6 +20,7 @@ Factorial2000 Translator makes a WordPress / WooCommerce site multilingual with 
 * **Browser language** — optionally open the site in the visitor's browser language on the first visit (once, remembered in a cookie).
 * **Language switcher** — block "Перемикач мов", menu item with URL `#f2000tr-switcher`, or shortcode `[f2000tr_switcher style="popup"]` (flags + dropdown, works in a Woodmart/Elementor header "Text" element). Styles: `dropdown`, `list`, `flags`, `popup`; options `flags="yes|no"`, `labels="full|code|none"`; SVG flags included.
 * **SEO** — `hreflang` alternates (with `x-default`) are printed automatically; Yoast SEO, Rank Math and AIOSEO titles, descriptions, canonical and sitemap URLs follow the current language.
+* **Feeds and exports** — on the front end `get_post_field()`, WP_Query results, WooCommerce getters and the REST API give text of one language, never raw `[:uk]…[:en]…[:]` tags. Code that reads `get_post()->post_content`, `get_posts()` (it skips filters) or the database directly gets the stored value: wrap it in `f2000tr_text( $value, $lang )`.
 * **WooCommerce** — products, attributes and variation labels are translated when WooCommerce is active.
 * **Language tabs** — a tab per language above the editor of posts, pages and products; a tab reloads the screen in that language and the standard title, content and excerpt fields hold its text.
 * **Prom.ua keywords** — with Factorial2000 Catalog Sync active, products get an optional "Ключові запити Prom.ua" field per language. When Catalog Sync imports an offer, its `<keywords>` / `<keywords_ua>` are stored per language automatically. Read them with `f2000tr_get_prom_keywords( $product_id, $lang )` or the `f2000tr_prom_keywords` filter.
@@ -58,6 +59,7 @@ Filters: `f2000tr_switcher_flag` (change a language's flag file), `f2000tr_langu
 == Changelog ==
 
 = 1.1.0 =
+* Feeds: `get_post_field()` and WP_Query results show one language on the front end; new helper `f2000tr_text()` for code that reads stored values itself.
 * Export/import without limits: the export is no longer capped at 500 posts and can be gzipped; the import streams the file (any size, `.gz` accepted) and reports a file that is cut off.
 * Export/import: Rank Math SEO title, description and focus keywords travel in the XLIFF file next to the post fields.
 * SEO: pages with no text in the current language get `noindex, follow`, a canonical to the main-language page and no hreflang; hreflang lists only languages that exist. Rank Math/Yoast sitemaps list every translated language with `xhtml:link` alternates. Rank Math schema.org output is translated.
