@@ -161,6 +161,38 @@ class Exchange {
 	}
 
 	/**
+	 * Post meta keys exported/imported next to the post fields.
+	 *
+	 * With Rank Math: SEO title, SEO description and focus keywords. A value is
+	 * stored in the main language when it has no tags, so it exports as main-
+	 * language text. Unit ids use the key itself (`post-12-rank_math_title`).
+	 *
+	 * @since 1.1.0
+	 * @return string[] Meta keys (lowercase letters and underscores only).
+	 */
+	private function get_exchange_meta_keys() {
+		$keys = defined( 'RANK_MATH_VERSION' ) ? array( 'rank_math_title', 'rank_math_description', 'rank_math_focus_keyword' ) : array();
+
+		/**
+		 * Filter the post meta keys that go into the exchange file.
+		 *
+		 * @since 1.1.0
+		 * @param string[] $keys Meta keys.
+		 */
+		$keys = apply_filters( 'f2000tr_exchange_meta_keys', $keys );
+
+		$clean = array();
+		foreach ( (array) $keys as $key ) {
+			$key = is_string( $key ) ? sanitize_key( $key ) : '';
+			if ( 1 === preg_match( '/^[a-z_]+$/', $key ) && ! in_array( $key, self::EXCHANGE_FIELDS, true ) ) {
+				$clean[ $key ] = $key;
+			}
+		}
+
+		return array_values( $clean );
+	}
+
+	/**
 	 * Validate the export request.
 	 *
 	 * Languages first, post type second.
@@ -234,26 +266,54 @@ class Exchange {
 		$xml .= '  <file original="factorial2000-translator" source-language="' . esc_attr( $source_code ) . '" target-language="' . esc_attr( $target_code ) . '" datatype="html">' . "\n";
 		$xml .= '    <body>' . "\n";
 
+		$meta_keys = $this->get_exchange_meta_keys();
+
 		foreach ( $posts as $single ) {
 			$post_id = (int) $single->ID;
 
 			foreach ( self::EXCHANGE_FIELDS as $field_name ) {
-				$raw_value   = isset( $single->{$field_name} ) ? (string) $single->{$field_name} : '';
-				$ml_values   = Strings::decode( $raw_value );
-				$source_text = isset( $ml_values[ $source_code ] ) ? (string) $ml_values[ $source_code ] : '';
-				$target_text = isset( $ml_values[ $target_code ] ) ? (string) $ml_values[ $target_code ] : '';
-				$unit_id     = 'post-' . $post_id . '-' . $field_name;
+				$raw_value = isset( $single->{$field_name} ) ? (string) $single->{$field_name} : '';
+				$xml      .= $this->build_trans_unit( $post_id, $field_name, $raw_value, $source_code, $target_code );
+			}
 
-				$xml .= '      <trans-unit id="' . esc_attr( $unit_id ) . '" resname="' . esc_attr( $unit_id ) . '">' . "\n";
-				$xml .= '        <source><![CDATA[' . $this->escape_cdata_segment( $source_text ) . ']]></source>' . "\n";
-				$xml .= '        <target><![CDATA[' . $this->escape_cdata_segment( $target_text ) . ']]></target>' . "\n";
-				$xml .= '      </trans-unit>' . "\n";
+			foreach ( $meta_keys as $meta_key ) {
+				$raw_value = get_post_meta( $post_id, $meta_key, true );
+				// Nothing to translate when the main-language field is empty.
+				if ( ! is_string( $raw_value ) || '' === trim( $raw_value ) ) {
+					continue;
+				}
+				$xml .= $this->build_trans_unit( $post_id, $meta_key, $raw_value, $source_code, $target_code );
 			}
 		}
 
 		$xml .= '    </body>' . "\n";
 		$xml .= '  </file>' . "\n";
 		$xml .= '</xliff>' . "\n";
+
+		return $xml;
+	}
+
+	/**
+	 * One XLIFF trans-unit for a stored (possibly tagged) value.
+	 *
+	 * @since 1.1.0
+	 * @param int    $post_id     Post ID.
+	 * @param string $field       Post field or meta key.
+	 * @param string $raw_value   Stored value.
+	 * @param string $source_code Source language code.
+	 * @param string $target_code Target language code.
+	 * @return string XML of the unit.
+	 */
+	private function build_trans_unit( $post_id, $field, $raw_value, $source_code, $target_code ) {
+		$ml_values   = Strings::decode( $raw_value );
+		$source_text = isset( $ml_values[ $source_code ] ) ? (string) $ml_values[ $source_code ] : '';
+		$target_text = isset( $ml_values[ $target_code ] ) ? (string) $ml_values[ $target_code ] : '';
+		$unit_id     = 'post-' . (int) $post_id . '-' . $field;
+
+		$xml  = '      <trans-unit id="' . esc_attr( $unit_id ) . '" resname="' . esc_attr( $unit_id ) . '">' . "\n";
+		$xml .= '        <source><![CDATA[' . $this->escape_cdata_segment( $source_text ) . ']]></source>' . "\n";
+		$xml .= '        <target><![CDATA[' . $this->escape_cdata_segment( $target_text ) . ']]></target>' . "\n";
+		$xml .= '      </trans-unit>' . "\n";
 
 		return $xml;
 	}
@@ -401,6 +461,7 @@ class Exchange {
 	 */
 	private function collect_import_updates( $file_node ) {
 		$allowed_types = $this->get_exchange_post_types();
+		$meta_keys     = $this->get_exchange_meta_keys();
 		$units         = $file_node->xpath( './/*[local-name()="trans-unit"]' );
 
 		if ( ! is_array( $units ) ) {
@@ -419,7 +480,7 @@ class Exchange {
 			$post_id    = (int) $matches[1];
 			$field_name = sanitize_key( $matches[2] );
 
-			if ( $post_id <= 0 || ! in_array( $field_name, self::EXCHANGE_FIELDS, true ) ) {
+			if ( $post_id <= 0 || ( ! in_array( $field_name, self::EXCHANGE_FIELDS, true ) && ! in_array( $field_name, $meta_keys, true ) ) ) {
 				continue;
 			}
 
@@ -473,7 +534,8 @@ class Exchange {
 	 * @return int Number of updated posts.
 	 */
 	private function persist_import_updates( $grouped, $target_code ) {
-		$imported = 0;
+		$imported  = 0;
+		$meta_keys = $this->get_exchange_meta_keys();
 
 		foreach ( $grouped as $post_id => $fields ) {
 			$existing = get_post( $post_id );
@@ -483,20 +545,39 @@ class Exchange {
 			}
 
 			$update = array( 'ID' => $post_id );
+			$meta   = array();
 
 			foreach ( $fields as $field_name => $text ) {
+				if ( in_array( $field_name, $meta_keys, true ) ) {
+					$current              = get_post_meta( $post_id, $field_name, true );
+					$meta[ $field_name ]  = Strings::merge( is_string( $current ) ? $current : '', $text, $target_code );
+					continue;
+				}
+
 				$current               = isset( $existing->{$field_name} ) ? (string) $existing->{$field_name} : '';
 				$update[ $field_name ] = Strings::merge( $current, $text, $target_code );
 			}
 
-			Posts::pause_merge( true );
-			try {
-				$result = wp_update_post( wp_slash( $update ), true );
-			} finally {
-				Posts::pause_merge( false );
+			$saved = false;
+
+			if ( count( $update ) > 1 ) {
+				Posts::pause_merge( true );
+				try {
+					$result = wp_update_post( wp_slash( $update ), true );
+				} finally {
+					Posts::pause_merge( false );
+				}
+
+				$saved = ! is_wp_error( $result ) && 0 !== $result;
 			}
 
-			if ( ! is_wp_error( $result ) && 0 !== $result ) {
+			foreach ( $meta as $meta_key => $value ) {
+				// update_post_meta() expects slashed data (core unslashes it).
+				update_post_meta( $post_id, $meta_key, wp_slash( $value ) );
+				$saved = true;
+			}
+
+			if ( $saved ) {
 				++$imported;
 			}
 		}

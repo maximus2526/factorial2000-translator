@@ -249,6 +249,109 @@ namespace F2000TR\Tests {
             $this->assertStringContainsString( '<![CDATA[Привіт]]>', $xml );
         }
 
+        private function enable_meta( array $keys ): void {
+            \add_filter(
+                'f2000tr_exchange_meta_keys',
+                function () use ( $keys ) {
+                    return $keys;
+                }
+            );
+        }
+
+        private function put_meta( int $id, string $key, string $value ): void {
+            $GLOBALS['f2000tr_test_postmeta'][ $id ][ $key ] = $value;
+        }
+
+        private function stored_meta( int $id, string $key ): string {
+            return isset( $GLOBALS['f2000tr_test_postmeta'][ $id ][ $key ] ) ? (string) $GLOBALS['f2000tr_test_postmeta'][ $id ][ $key ] : '';
+        }
+
+        public function test_meta_keys_are_sanitized_and_cannot_shadow_post_fields(): void {
+            $this->enable_meta( array( 'rank_math_title', 'Bad-Key', 'post_title', 'with space', 5, 'rank_math_title' ) );
+            $keys = $this->call_private( $this->exchange(), 'get_exchange_meta_keys' );
+            $this->assertSame( array( 'rank_math_title', 'withspace' ), $keys );
+        }
+
+        public function test_no_meta_keys_without_rank_math_or_filter(): void {
+            $this->assertSame( array(), $this->call_private( $this->exchange(), 'get_exchange_meta_keys' ) );
+        }
+
+        public function test_build_xliff_exports_rank_math_meta_with_source_and_target(): void {
+            $this->enable_meta( array( 'rank_math_title', 'rank_math_description', 'rank_math_focus_keyword' ) );
+            $post               = new \stdClass();
+            $post->ID           = 9;
+            $post->post_type    = 'post';
+            $post->post_title   = 'Hello';
+            $post->post_content = '';
+            $post->post_excerpt = '';
+            $this->put_meta( 9, 'rank_math_title', '%title% buy online' );
+            $this->put_meta( 9, 'rank_math_focus_keyword', '[:en]knee pads, protection[:uk]наколінники, захист[:]' );
+
+            $xml = $this->call_private( $this->exchange(), 'build_xliff_document', array( array( $post ), 'en', 'uk' ) );
+
+            $this->assertStringContainsString( 'id="post-9-rank_math_title"', $xml );
+            $this->assertStringContainsString( '<source><![CDATA[%title% buy online]]></source>', $xml );
+            $this->assertStringContainsString( 'id="post-9-rank_math_focus_keyword"', $xml );
+            $this->assertStringContainsString( '<target><![CDATA[наколінники, захист]]></target>', $xml );
+            $this->assertStringNotContainsString( 'rank_math_description', $xml, 'An empty field has nothing to translate.' );
+        }
+
+        public function test_collect_reads_meta_units_only_when_the_key_is_enabled(): void {
+            $this->put_post_object( 12, array( 'post_title' => 'Hello' ) );
+            $doc  = $this->xliff_doc( '<trans-unit id="post-12-rank_math_title"><source>a</source><target>Назва</target></trans-unit>' );
+            $node = $this->file_node( $doc );
+
+            $this->assertSame( array(), $this->call_private( $this->exchange(), 'collect_import_updates', array( $node ) ) );
+
+            $this->enable_meta( array( 'rank_math_title' ) );
+            $this->assertSame(
+                array( 12 => array( 'rank_math_title' => 'Назва' ) ),
+                $this->call_private( $this->exchange(), 'collect_import_updates', array( $node ) )
+            );
+        }
+
+        public function test_persist_merges_meta_into_the_target_language_and_keeps_the_rest(): void {
+            $this->enable_meta( array( 'rank_math_title', 'rank_math_focus_keyword' ) );
+            $this->put_post_object( 12, array( 'post_title' => '[:en]Hello[:]' ) );
+            $this->put_meta( 12, 'rank_math_title', 'Buy online' );
+            $this->put_meta( 12, 'rank_math_focus_keyword', '[:en]knee pads[:fr]genouillères[:]' );
+
+            $imported = $this->call_private(
+                $this->exchange(),
+                'persist_import_updates',
+                array(
+                    array(
+                        12 => array(
+                            'post_title'              => 'Привіт',
+                            'rank_math_title'         => 'Купити онлайн',
+                            'rank_math_focus_keyword' => 'наколінники',
+                        ),
+                    ),
+                    'uk',
+                )
+            );
+
+            $this->assertSame( 1, $imported, 'One post, however many fields it had.' );
+            $this->assertSame( array( 'en' => 'Buy online', 'uk' => 'Купити онлайн', 'fr' => '' ), \F2000TR\Strings::decode( $this->stored_meta( 12, 'rank_math_title' ) ) );
+            $keywords = \F2000TR\Strings::decode( $this->stored_meta( 12, 'rank_math_focus_keyword' ) );
+            $this->assertSame( 'knee pads', $keywords['en'] );
+            $this->assertSame( 'genouillères', $keywords['fr'] );
+            $this->assertSame( 'наколінники', $keywords['uk'] );
+            $this->assertStringContainsString( 'Привіт', $this->stored_field( 12, 'post_title' ) );
+        }
+
+        public function test_persist_counts_a_meta_only_import_without_touching_the_post(): void {
+            $this->enable_meta( array( 'rank_math_description' ) );
+            $this->put_post_object( 12, array( 'post_title' => '[:en]Hello[:]' ) );
+            $this->put_meta( 12, 'rank_math_description', 'Short text' );
+
+            $imported = $this->call_private( $this->exchange(), 'persist_import_updates', array( array( 12 => array( 'rank_math_description' => 'Короткий опис' ) ), 'uk' ) );
+
+            $this->assertSame( 1, $imported );
+            $this->assertSame( '[:en]Short text[:uk]Короткий опис[:]', $this->stored_meta( 12, 'rank_math_description' ) );
+            $this->assertSame( '[:en]Hello[:]', $this->stored_field( 12, 'post_title' ) );
+        }
+
         public function test_build_xliff_escapes_cdata_terminator(): void {
             $post             = new \stdClass();
             $post->ID         = 8;
