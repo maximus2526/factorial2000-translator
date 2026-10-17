@@ -42,7 +42,7 @@ class Exchange {
 	 * @since 1.0.0
 	 * @var string
 	 */
-	private const EXCHANGE_UNIT_PATTERN = '/^post-(\d+)-([a-z_]+)$/';
+	private const EXCHANGE_UNIT_PATTERN = '/^post-(\d+)-([a-z0-9_]+)$/';
 
 	/**
 	 * Posts loaded and written per step of an export: memory stays flat however
@@ -172,15 +172,20 @@ class Exchange {
 	/**
 	 * Post meta keys exported/imported next to the post fields.
 	 *
-	 * With Rank Math: SEO title, SEO description and focus keywords. A value is
+	 * With Rank Math: SEO title, SEO description and focus keywords. With
+	 * Factorial2000 Catalog Sync: the Prom.ua keywords of products. A value is
 	 * stored in the main language when it has no tags, so it exports as main-
 	 * language text. Unit ids use the key itself (`post-12-rank_math_title`).
 	 *
 	 * @since 1.1.0
-	 * @return string[] Meta keys (lowercase letters and underscores only).
+	 * @return string[] Meta keys (lowercase letters, digits and underscores only).
 	 */
 	private function get_exchange_meta_keys() {
 		$keys = defined( 'RANK_MATH_VERSION' ) ? array( 'rank_math_title', 'rank_math_description', 'rank_math_focus_keyword' ) : array();
+
+		if ( class_exists( __NAMESPACE__ . '\\Prom_Keywords' ) && Prom_Keywords::is_enabled() ) {
+			$keys[] = Prom_Keywords::META_KEY;
+		}
 
 		/**
 		 * Filter the post meta keys that go into the exchange file.
@@ -193,7 +198,7 @@ class Exchange {
 		$clean = array();
 		foreach ( (array) $keys as $key ) {
 			$key = is_string( $key ) ? sanitize_key( $key ) : '';
-			if ( 1 === preg_match( '/^[a-z_]+$/', $key ) && ! in_array( $key, self::EXCHANGE_FIELDS, true ) ) {
+			if ( 1 === preg_match( '/^[a-z0-9_]+$/', $key ) && ! in_array( $key, self::EXCHANGE_FIELDS, true ) ) {
 				$clean[ $key ] = $key;
 			}
 		}
@@ -340,6 +345,10 @@ class Exchange {
 			// Empty fields too: the file then lists every field a post has, so a
 			// translator or an agent can also write the ones that are still blank.
 			foreach ( $meta_keys as $meta_key ) {
+				// Prom.ua keywords belong to products only.
+				if ( class_exists( __NAMESPACE__ . '\\Prom_Keywords' ) && Prom_Keywords::META_KEY === $meta_key && 'product' !== ( isset( $single->post_type ) ? $single->post_type : '' ) ) {
+					continue;
+				}
 				$raw_value = get_post_meta( $post_id, $meta_key, true );
 				$xml      .= $this->build_trans_unit( $post_id, $meta_key, is_string( $raw_value ) ? $raw_value : '', $source_code, $target_code );
 			}

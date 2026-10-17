@@ -77,6 +77,7 @@ namespace F2000TR\Tests {
             require_once dirname( __DIR__ ) . '/includes/class-strings.php';
             require_once dirname( __DIR__ ) . '/includes/class-languages.php';
             require_once dirname( __DIR__ ) . '/includes/class-posts.php';
+            require_once dirname( __DIR__ ) . '/includes/class-prom-keywords.php';
             require_once dirname( __DIR__ ) . '/includes/class-exchange.php';
             $this->seed_languages();
             \update_option( 'f2000tr_post_types', array( 'post', 'page' ) );
@@ -413,6 +414,50 @@ namespace F2000TR\Tests {
             $this->enable_meta( array( 'rank_math_title', 'Bad-Key', 'post_title', 'with space', 5, 'rank_math_title' ) );
             $keys = $this->call_private( $this->exchange(), 'get_exchange_meta_keys' );
             $this->assertSame( array( 'rank_math_title', 'withspace' ), $keys );
+        }
+
+        private function enable_prom(): void {
+            \add_filter( 'f2000tr_prom_keywords_enabled', '__return_true' );
+        }
+
+        public function test_prom_keywords_are_an_exchange_field_only_with_catalog_sync(): void {
+            $this->assertSame( array(), $this->call_private( $this->exchange(), 'get_exchange_meta_keys' ) );
+
+            $this->enable_prom();
+            $this->assertSame( array( '_f2000tr_prom_keywords' ), $this->call_private( $this->exchange(), 'get_exchange_meta_keys' ) );
+        }
+
+        public function test_prom_keywords_are_exported_for_products_only_empty_ones_too(): void {
+            $this->enable_prom();
+            $product = (object) array( 'ID' => 21, 'post_type' => 'product', 'post_title' => '', 'post_content' => '', 'post_excerpt' => '' );
+            $page    = (object) array( 'ID' => 22, 'post_type' => 'page', 'post_title' => '', 'post_content' => '', 'post_excerpt' => '' );
+            $this->put_meta( 21, '_f2000tr_prom_keywords', '[:uk]наколінники, захист[:fr]наколенники[:]' );
+
+            $xml = $this->call_private( $this->exchange(), 'build_xliff_document', array( array( $product, $page ), 'uk', 'fr' ) );
+
+            $this->assertStringContainsString( 'id="post-21-_f2000tr_prom_keywords"', $xml );
+            $this->assertStringContainsString( '<source><![CDATA[наколінники, захист]]></source>', $xml );
+            $this->assertStringContainsString( '<target><![CDATA[наколенники]]></target>', $xml );
+            $this->assertStringNotContainsString( 'post-22-_f2000tr_prom_keywords', $xml );
+
+            $empty = (object) array( 'ID' => 23, 'post_type' => 'product', 'post_title' => '', 'post_content' => '', 'post_excerpt' => '' );
+            $xml   = $this->call_private( $this->exchange(), 'build_xliff_document', array( array( $empty ), 'uk', 'fr' ) );
+            $this->assertStringContainsString( 'id="post-23-_f2000tr_prom_keywords"', $xml, 'A product without keywords is listed too.' );
+        }
+
+        public function test_prom_keywords_import_merges_the_language_and_keeps_the_rest(): void {
+            $this->enable_prom();
+            \update_option( 'f2000tr_post_types', array( 'post', 'page', 'product' ) );
+            $this->put_post_object( 31, array( 'post_type' => 'product', 'post_title' => '[:uk]Т[:]' ) );
+            $this->put_meta( 31, '_f2000tr_prom_keywords', '[:uk]наколінники, захист[:fr]наколенники[:]' );
+
+            list( $imported ) = $this->run_import( $this->xliff( $this->unit( 'post-31-_f2000tr_prom_keywords', 'knee pads, protection' ), 'en' ) );
+
+            $this->assertSame( 1, $imported );
+            $map = \F2000TR\Strings::decode( $this->stored_meta( 31, '_f2000tr_prom_keywords' ) );
+            $this->assertSame( 'knee pads, protection', $map['en'] );
+            $this->assertSame( 'наколінники, захист', $map['uk'] );
+            $this->assertSame( 'наколенники', $map['fr'] );
         }
 
         public function test_no_meta_keys_without_rank_math_or_filter(): void {
