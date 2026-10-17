@@ -237,15 +237,20 @@ class Posts {
 	 * @return mixed
 	 */
 	public function filter_meta( $value, $object_id, $meta_key, $single ) {
-		if ( ! empty( $meta_key ) && in_array( $meta_key, self::EDITED_META_KEYS, true ) && $this->is_edit_context() ) {
+		if ( ! empty( $meta_key ) && in_array( $meta_key, self::EDITED_META_KEYS, true ) && ( self::$meta_raw || $this->is_edit_context() ) ) {
 			// Edit screens show the editing language only; saves are merged back
 			// (merge_edited_meta_on_*). Without this the editor shows "[:ru]text[:]".
+			// Raw mode (export, import) gets the stored value, in any context.
 			if ( self::$meta_raw ) {
 				return $value;
 			}
 			$stored = $this->load_raw_meta( (int) $object_id, $meta_key, true );
+			if ( ! is_string( $stored ) || ! Strings::has_tags( $stored ) ) {
+				return $value;
+			}
+			$text = Editor_Language::single_language( $stored );
 
-			return ( is_string( $stored ) && Strings::has_tags( $stored ) ) ? Editor_Language::single_language( $stored ) : $value;
+			return $single ? $text : array( $text );
 		}
 		if ( empty( $meta_key ) || $this->is_edit_context() || $this->is_skippable_key( $meta_key ) ) {
 			return $value;

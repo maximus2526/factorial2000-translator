@@ -61,6 +61,8 @@ Filters: `f2000tr_switcher_flag` (change a language's flag file), `f2000tr_langu
 * Feeds: `get_post_field()` and WP_Query results show one language on the front end; new helper `f2000tr_text()` for code that reads stored values itself.
 * Export/import without limits: the export is no longer capped at 500 posts and can be gzipped; the import streams the file (any size, `.gz` accepted) and reports a file that is cut off.
 * Export/import: Rank Math SEO title, description and focus keywords travel in the XLIFF file next to the post fields.
+* Import: both languages of the file are saved — `<target>` into the target language and an edited `<source>` into the source language. Fields and posts that do not change are left alone.
+* Rank Math SEO title, description and focus keywords show the editing language only in wp-admin (no `[:ru]` tags in the editor) and keep the other languages when saved.
 * SEO: pages with no text in the current language get `noindex, follow`, a canonical to the main-language page and no hreflang; hreflang lists only languages that exist. Rank Math/Yoast sitemaps list every translated language with `xhtml:link` alternates. Rank Math schema.org output is translated.
 * Speed: the language meta query on every front-end query is now opt-in (it made product lists hundreds of times slower on a 5,000-product catalog).
 * Language switcher with flags: styles `flags` and `popup` (click, hover, keyboard; works without JavaScript), `flags`/`labels` options, bundled SVG flags, safe inside theme headers.

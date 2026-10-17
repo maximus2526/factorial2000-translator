@@ -138,7 +138,7 @@ $f2000tr_damaged = ! empty( $_GET['f2000tr_damaged'] );
 						<li><?php esc_html_e( 'Імпортуйте файл у кроці 2 — переклад з’явиться на сайті.', 'factorial2000-translator' ); ?></li>
 					</ol>
 					<div class="f2000tr-note">
-						<p><?php esc_html_e( 'Імпорт змінює лише мову перекладу. Тексти іншими мовами і порожні рядки файлу не чіпаються.', 'factorial2000-translator' ); ?></p>
+						<p><?php esc_html_e( 'Імпорт змінює мову перекладу (<target>) і мову оригіналу (<source>), якщо ви виправили її в файлі. Тексти іншими мовами і порожні рядки файлу не чіпаються.', 'factorial2000-translator' ); ?></p>
 					</div>
 				</div>
 			</section>

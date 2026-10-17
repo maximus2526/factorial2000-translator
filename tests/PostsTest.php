@@ -708,5 +708,24 @@ namespace F2000TR\Tests {
 
             $this->assertNull( $this->posts()->merge_edited_meta_on_update( null, 308, 'note', 'В' ) );
         }
+
+        public function test_editor_meta_read_without_single_returns_a_list(): void {
+            $this->seed_post( 309 );
+            $GLOBALS['f2000tr_test_postmeta'][309]['rank_math_title'] = '[:en]Buy[:uk]Купити[:]';
+            $this->edit_in( 'uk' );
+
+            $this->assertSame( array( 'Купити' ), $this->posts()->filter_meta( null, 309, 'rank_math_title', false ) );
+        }
+
+        public function test_raw_mode_gives_the_stored_value_outside_wp_admin_too(): void {
+            $this->seed_post( 310 );
+            $GLOBALS['f2000tr_test_postmeta'][310]['rank_math_title'] = '[:en]Buy[:uk]Купити[:]';
+            $this->use_uk();
+
+            \F2000TR\Posts::raw_meta( true );
+            $this->assertNull( $this->posts()->filter_meta( null, 310, 'rank_math_title', true ) );
+            \F2000TR\Posts::raw_meta( false );
+            $this->assertSame( 'Купити', $this->posts()->filter_meta( null, 310, 'rank_math_title', true ), 'Visitors still get one language.' );
+        }
     }
 }
