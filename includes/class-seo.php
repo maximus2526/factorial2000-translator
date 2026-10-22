@@ -90,9 +90,22 @@ class SEO {
 		if ( null === $texts ) {
 			return true;
 		}
+		$main = Languages::get_default_language();
+		// Text counts only when it is there and differs from the main-language text (a copy is no translation).
+		$has = static function ( $text ) use ( $code, $main ) {
+			$map = Strings::decode( (string) $text );
+			if ( empty( $map[ $code ] ) ) {
+				return false;
+			}
+			return ! isset( $map[ $main ] ) || trim( (string) $map[ $code ] ) !== trim( (string) $map[ $main ] );
+		};
+
+		// A product with only its name translated would be a Ukrainian page under a Russian URL.
+		if ( $object instanceof \WP_Post && 'product' === $object->post_type ) {
+			return $has( $texts[0] ) && ( $has( $texts[1] ) || $has( $texts[2] ) );
+		}
 		foreach ( $texts as $text ) {
-			$map = Strings::decode( $text );
-			if ( ! empty( $map[ $code ] ) ) {
+			if ( $has( $text ) ) {
 				return true;
 			}
 		}
@@ -148,7 +161,24 @@ class SEO {
 	 * @return bool
 	 */
 	public static function is_current_untranslated() {
-		return ! self::is_translated( self::current_object(), Languages::get_current_language() );
+		$code   = Languages::get_current_language();
+		$object = self::current_object();
+
+		// An archive of a translatable type (the WooCommerce shop) lists translated titles: it counts as translated.
+		if ( ! is_admin() && function_exists( 'is_post_type_archive' ) ) {
+			foreach ( Languages::post_types() as $type ) {
+				if ( is_post_type_archive( $type ) ) {
+					return false;
+				}
+			}
+		}
+
+		// Home with latest posts, archives of a post type or author: no text of their own to translate, only main-language listings.
+		if ( Languages::get_default_language() !== $code && ! is_admin() && ! ( $object instanceof \WP_Post || $object instanceof \WP_Term ) && ! is_404() ) {
+			return true;
+		}
+
+		return ! self::is_translated( $object, $code );
 	}
 
 	/**

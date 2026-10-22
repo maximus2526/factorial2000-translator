@@ -60,6 +60,12 @@ namespace {
 		}
 	}
 
+	if ( ! function_exists( 'is_post_type_archive' ) ) {
+		function is_post_type_archive( $type = '' ) {
+			return ! empty( $GLOBALS['f2000tr_test_archive'] ) && $type === $GLOBALS['f2000tr_test_archive'];
+		}
+	}
+
 	if ( ! function_exists( 'get_current_user_id' ) ) {
 		function get_current_user_id() {
 			return 0;
@@ -166,6 +172,32 @@ namespace F2000TR\Tests {
 		 */
 		private function setCurrentLanguage( string $code ): void {
 			$_GET['lang'] = $code;
+			// A translated page by default; without a post or term the page is not a translation.
+			$GLOBALS['f2000tr_test_queried'] = $this->post( '[:en]Hello[:' . $code . ']Привіт[:]' );
+		}
+
+		public function test_page_without_post_or_term_is_noindex_outside_main_language(): void {
+			$this->setCurrentLanguage( 'uk' );
+			unset( $GLOBALS['f2000tr_test_queried'] );
+			$this->assertTrue( SEO::is_current_untranslated(), 'Home or archive listings are main-language text.' );
+
+			$this->setCurrentLanguage( 'en' );
+			unset( $GLOBALS['f2000tr_test_queried'] );
+			$this->assertFalse( SEO::is_current_untranslated(), 'The main language is always indexable.' );
+		}
+
+		public function test_archive_of_translatable_type_stays_indexable(): void {
+			$this->setCurrentLanguage( 'uk' );
+			$GLOBALS['f2000tr_test_queried'] = new \stdClass(); // WP_Post_Type of the archive.
+			try {
+				$GLOBALS['f2000tr_test_archive'] = 'product';
+				$this->assertFalse( SEO::is_current_untranslated(), 'The shop lists translated products.' );
+
+				$GLOBALS['f2000tr_test_archive'] = 'event';
+				$this->assertTrue( SEO::is_current_untranslated(), 'An archive of an untranslatable type is main-language text.' );
+			} finally {
+				unset( $GLOBALS['f2000tr_test_archive'] );
+			}
 		}
 
 		/**
@@ -420,6 +452,39 @@ namespace F2000TR\Tests {
 			$GLOBALS['f2000tr_test_posts'][77]->post_title   = '[:en]Hello[:]';
 			$GLOBALS['f2000tr_test_posts'][77]->post_content = '[:en]Body[:]';
 			$this->assertFalse( SEO::is_translated( $shown, 'uk' ) );
+		}
+
+		public function test_product_needs_title_and_description_or_excerpt_translated(): void {
+			$title_only = $this->post( '[:en]Pads[:uk]Наколінники[:]', '[:en]Body[:]', 'product' );
+			$this->assertFalse( SEO::is_translated( $title_only, 'uk' ), 'A translated name alone is not enough for a product.' );
+
+			$body_only = $this->post( '[:en]Pads[:]', '[:en]Body[:uk]Тіло[:]', 'product' );
+			$this->assertFalse( SEO::is_translated( $body_only, 'uk' ) );
+
+			$full = $this->post( '[:en]Pads[:uk]Наколінники[:]', '[:en]Body[:uk]Тіло[:]', 'product' );
+			$this->assertTrue( SEO::is_translated( $full, 'uk' ) );
+
+			$excerpt = new \WP_Post(
+				array(
+					'post_type'    => 'product',
+					'post_title'   => '[:en]Pads[:uk]Наколінники[:]',
+					'post_content' => '[:en]Body[:]',
+					'post_excerpt' => '[:en]Short[:uk]Коротко[:]',
+				)
+			);
+			$this->assertTrue( SEO::is_translated( $excerpt, 'uk' ), 'A translated short description counts instead of the description.' );
+			$this->assertTrue( SEO::is_translated( $title_only, 'en' ), 'The main language always counts.' );
+		}
+
+		public function test_copy_of_main_language_text_is_not_a_translation(): void {
+			$copy = $this->post( '[:en]Hello[:uk]Hello[:]', '[:en]Body [:uk] Body[:]' );
+			$this->assertFalse( SEO::is_translated( $copy, 'uk' ) );
+
+			$partly = $this->post( '[:en]Hello[:uk]Hello[:]', '[:en]Body[:uk]Тіло[:]' );
+			$this->assertTrue( SEO::is_translated( $partly, 'uk' ), 'One really translated field is enough for a page.' );
+
+			$product = $this->post( '[:en]Pads[:uk]Pads[:]', '[:en]Body[:uk]Тіло[:]', 'product' );
+			$this->assertFalse( SEO::is_translated( $product, 'uk' ), 'A product name that is a copy does not count.' );
 		}
 
 		public function test_is_translated_ignores_unjudged_objects(): void {
