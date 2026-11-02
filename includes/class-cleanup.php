@@ -50,7 +50,7 @@ class Cleanup {
 	/**
 	 * Tables and columns that can hold tagged text.
 	 *
-	 * @return array<string, array{label: string, table: string, id: string, fields: string[], name?: string, skip?: string[]}>
+	 * @return array<string, array{label: string, table: string, id: string, fields: string[], scopes: string[], name?: string, skip?: string[], where?: string}>
 	 */
 	public static function stages() {
 		global $wpdb;
@@ -61,36 +61,50 @@ class Cleanup {
 				'table'  => $wpdb->posts,
 				'id'     => 'ID',
 				'fields' => array( 'post_title', 'post_content', 'post_excerpt' ),
+				'scopes' => array( 'all' ),
 			),
 			'postmeta'      => array(
 				'label'  => __( 'Додаткові поля записів і товарів', 'factorial2000-translator' ),
 				'table'  => $wpdb->postmeta,
 				'id'     => 'meta_id',
 				'fields' => array( 'meta_value' ),
+				'scopes' => array( 'all' ),
 			),
 			'terms'         => array(
 				'label'  => __( 'Назви рубрик, міток, атрибутів', 'factorial2000-translator' ),
 				'table'  => $wpdb->terms,
 				'id'     => 'term_id',
 				'fields' => array( 'name' ),
+				'scopes' => array( 'all', 'terms' ),
 			),
 			'term_taxonomy' => array(
 				'label'  => __( 'Описи рубрик і міток', 'factorial2000-translator' ),
 				'table'  => $wpdb->term_taxonomy,
 				'id'     => 'term_taxonomy_id',
 				'fields' => array( 'description' ),
+				'scopes' => array( 'all', 'terms' ),
 			),
 			'termmeta'      => array(
 				'label'  => __( 'Додаткові поля рубрик', 'factorial2000-translator' ),
 				'table'  => $wpdb->termmeta,
 				'id'     => 'meta_id',
 				'fields' => array( 'meta_value' ),
+				'scopes' => array( 'all', 'terms' ),
+			),
+			'menu_items'    => array(
+				'label'  => __( 'Пункти меню та меню-блоки', 'factorial2000-translator' ),
+				'table'  => $wpdb->posts,
+				'id'     => 'ID',
+				'fields' => array( 'post_title', 'post_content', 'post_excerpt' ),
+				'where'  => "post_type IN ('nav_menu_item', 'wp_navigation')",
+				'scopes' => array( 'menus' ),
 			),
 			'options'       => array(
 				'label'  => __( 'Налаштування сайту (назва, віджети, тема)', 'factorial2000-translator' ),
 				'table'  => $wpdb->options,
 				'id'     => 'option_id',
 				'fields' => array( 'option_value' ),
+				'scopes' => array( 'all' ),
 				'name'   => 'option_name',
 				'skip'   => array( 'f2000tr_', '_transient_', '_site_transient_' ),
 			),
@@ -111,6 +125,30 @@ class Cleanup {
 			);
 		}
 		return $list;
+	}
+
+	/**
+	 * Stage lists per cleanup scope: all (whole site), terms, menus.
+	 *
+	 * "all" leaves menu_items out: the posts stage already covers those rows.
+	 *
+	 * @return array<string, array<int, array{key: string, label: string}>>
+	 */
+	public static function scope_lists() {
+		$lists = array(
+			'all'   => array(),
+			'terms' => array(),
+			'menus' => array(),
+		);
+		foreach ( self::stages() as $key => $stage ) {
+			foreach ( $stage['scopes'] as $scope ) {
+				$lists[ $scope ][] = array(
+					'key'   => $key,
+					'label' => $stage['label'],
+				);
+			}
+		}
+		return $lists;
 	}
 
 	// ------------------------------------------------------------------ Values.
@@ -342,6 +380,9 @@ class Cleanup {
 			$args[]  = $like;
 		}
 		$sql = "SELECT {$stage['id']}, " . implode( ', ', $stage['fields'] ) . " FROM {$stage['table']} WHERE {$stage['id']} > %d AND (" . implode( ' OR ', $where ) . ')';
+		if ( isset( $stage['where'] ) ) {
+			$sql .= ' AND (' . $stage['where'] . ')'; // Fixed string from stages(), no user input.
+		}
 		foreach ( isset( $stage['skip'] ) ? $stage['skip'] : array() as $prefix ) {
 			$sql   .= " AND {$stage['name']} NOT LIKE %s";
 			$args[] = $wpdb->esc_like( $prefix ) . '%';
@@ -472,6 +513,32 @@ class Cleanup {
 		return $out;
 	}
 
+	/**
+	 * Drop the caches after a cleanup or an undo, once per run (never per batch).
+	 *
+	 * Terms and menus: only their cache groups, the transient with the
+	 * WooCommerce attribute list and the term-name index. Everything else: the
+	 * whole object cache.
+	 *
+	 * @param string $scope all|terms|menus.
+	 * @return void
+	 */
+	public static function flush_caches( $scope = 'all' ) {
+		if ( 'all' !== $scope && function_exists( 'wp_cache_flush_group' ) ) {
+			$groups = 'terms' === $scope ? array( 'terms', 'term_meta', 'term_relationships' ) : array( 'posts', 'post_meta', 'nav_menu_items' );
+			foreach ( $groups as $group ) {
+				wp_cache_flush_group( $group );
+			}
+			delete_transient( 'wc_attribute_taxonomies' );
+			Term_Index::flush();
+			return;
+		}
+
+		wp_cache_flush();
+		delete_transient( 'wc_attribute_taxonomies' );
+		Term_Index::flush();
+	}
+
 	// ------------------------------------------------------------------ Ajax.
 
 	/**
@@ -495,7 +562,10 @@ class Cleanup {
 			@set_time_limit( 60 ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
 		}
 
-		$reply = $this->dispatch( $mode, $step, $stage, $run, $cursor );
+		$scope = isset( $_POST['scope'] ) && is_string( $_POST['scope'] ) ? sanitize_key( wp_unslash( $_POST['scope'] ) ) : 'all';
+		$scope = in_array( $scope, array( 'terms', 'menus' ), true ) ? $scope : 'all';
+
+		$reply = $this->dispatch( $mode, $step, $stage, $run, $cursor, $scope );
 
 		if ( is_wp_error( $reply ) ) {
 			wp_send_json_error( array( 'message' => $reply->get_error_message() ), 400 );
@@ -511,9 +581,10 @@ class Cleanup {
 	 * @param string $stage  Stage key (batch of dry/run).
 	 * @param string $run    Run ID.
 	 * @param int    $cursor ID (dry/run) or byte offset (restore).
+	 * @param string $scope  all|terms|menus (which caches to drop after a run).
 	 * @return array|\WP_Error
 	 */
-	private function dispatch( $mode, $step, $stage, $run, $cursor ) {
+	private function dispatch( $mode, $step, $stage, $run, $cursor, $scope = 'all' ) {
 		$no_backup = new \WP_Error( 'backup', __( 'Не вдалося створити файл копії в папці uploads. Зміни не внесено.', 'factorial2000-translator' ) );
 
 		if ( 'dry' === $mode && 'batch' === $step ) {
@@ -540,7 +611,7 @@ class Cleanup {
 					),
 					false
 				);
-				wp_cache_flush();
+				self::flush_caches( $scope );
 				/**
 				 * Fires after the translations were removed.
 				 *
@@ -568,7 +639,7 @@ class Cleanup {
 			if ( 'finish' === $step ) {
 				$last['restored'] = time();
 				update_option( self::OPTION, $last, false );
-				wp_cache_flush();
+				self::flush_caches( 'all' );
 				return array( 'restored' => $last['restored'] );
 			}
 		}

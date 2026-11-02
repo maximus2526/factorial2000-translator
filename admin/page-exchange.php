@@ -41,8 +41,8 @@ $f2000tr_damaged = ! empty( $_GET['f2000tr_damaged'] );
 		<div class="notice notice-success is-dismissible">
 			<p>
 				<?php
-				/* translators: %d: number of updated posts */
-				printf( esc_html__( 'Готово. Оновлено записів: %d.', 'factorial2000-translator' ), (int) $f2000tr_imported );
+				/* translators: %d: number of updated posts, terms and menu items */
+				printf( esc_html__( 'Готово. Оновлено записів, термінів і пунктів меню: %d.', 'factorial2000-translator' ), (int) $f2000tr_imported );
 				?>
 			</p>
 		</div>
@@ -87,11 +87,21 @@ $f2000tr_damaged = ! empty( $_GET['f2000tr_damaged'] );
 								<th scope="row"><label for="f2000tr-post-type"><?php esc_html_e( 'Що перекладати', 'factorial2000-translator' ); ?></label></th>
 								<td>
 									<select name="post_type" id="f2000tr-post-type">
-										<?php foreach ( $f2000tr_types as $f2000tr_slug => $f2000tr_label ) : ?>
-											<option value="<?php echo esc_attr( $f2000tr_slug ); ?>"><?php echo esc_html( $f2000tr_label ); ?></option>
-										<?php endforeach; ?>
+										<optgroup label="<?php esc_attr_e( 'Записи', 'factorial2000-translator' ); ?>">
+											<?php foreach ( $f2000tr_types as $f2000tr_slug => $f2000tr_label ) : ?>
+												<option value="<?php echo esc_attr( $f2000tr_slug ); ?>"><?php echo esc_html( $f2000tr_label ); ?></option>
+											<?php endforeach; ?>
+										</optgroup>
+										<optgroup label="<?php esc_attr_e( 'Рубрики, мітки, атрибути', 'factorial2000-translator' ); ?>">
+											<?php foreach ( F2000TR\Exchange::get_exchange_taxonomies() as $f2000tr_slug => $f2000tr_label ) : ?>
+												<option value="<?php echo esc_attr( 'tax-' . $f2000tr_slug ); ?>"><?php echo esc_html( $f2000tr_label ); ?></option>
+											<?php endforeach; ?>
+										</optgroup>
+										<optgroup label="<?php esc_attr_e( 'Меню', 'factorial2000-translator' ); ?>">
+											<option value="nav_menu_item"><?php esc_html_e( 'Пункти меню', 'factorial2000-translator' ); ?></option>
+										</optgroup>
 									</select>
-									<p class="description"><?php esc_html_e( 'Усі опубліковані записи: назва, текст і короткий опис (з Rank Math ще SEO-назва, опис і ключові слова). Без обмеження кількості.', 'factorial2000-translator' ); ?></p>
+									<p class="description"><?php esc_html_e( 'Записи: назва, текст і короткий опис (з Rank Math ще SEO-назва, опис і ключові слова). Рубрики, мітки й атрибути: назва та опис. Пункти меню: назва, атрибут title і опис. Без обмеження кількості.', 'factorial2000-translator' ); ?></p>
 									<p><label><input type="checkbox" name="compress" value="1"> <?php esc_html_e( 'Стиснути файл (.gz): він у кілька разів менший, імпорт приймає його як є', 'factorial2000-translator' ); ?></label></p>
 								</td>
 							</tr>

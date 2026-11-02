@@ -124,7 +124,7 @@ class WooCommerce {
 		$out = preg_replace_callback(
 			self::TAGGED_GROUP,
 			static function ( $group ) use ( $lang ) {
-				return (string) Strings::translate( $group[0], $lang );
+				return (string) ( Taxonomies_Menus::show_untranslated() ? Strings::translate_any( $group[0], $lang ) : Strings::translate( $group[0], $lang ) );
 			},
 			$text
 		);
@@ -443,6 +443,14 @@ class WooCommerce {
 		foreach ( self::REST_FIELDS as $field ) {
 			if ( isset( $response->data[ $field ] ) ) {
 				$response->data[ $field ] = self::translate_display( $response->data[ $field ] );
+			}
+		}
+		// Attribute option names (term names of pa_* attributes) must not come back empty.
+		if ( isset( $response->data['attributes'] ) && is_array( $response->data['attributes'] ) ) {
+			foreach ( $response->data['attributes'] as $i => $attribute ) {
+				if ( is_array( $attribute ) && isset( $attribute['options'] ) && is_array( $attribute['options'] ) ) {
+					$response->data['attributes'][ $i ]['options'] = array_map( array( __CLASS__, 'translate_display' ), $attribute['options'] );
+				}
 			}
 		}
 		return $response;

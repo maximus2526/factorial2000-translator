@@ -45,6 +45,39 @@ class Exchange {
 	private const EXCHANGE_UNIT_PATTERN = '/^post-(\d+)-([a-z0-9_]+)$/';
 
 	/**
+	 * Term fields exported/imported as trans-units (`term-{id}-{field}`).
+	 *
+	 * @since 1.2.0
+	 * @var string[]
+	 */
+	private const TERM_FIELDS = array( 'name', 'description' );
+
+	/**
+	 * Term trans-unit id pattern: term-{id}-{field}.
+	 *
+	 * @since 1.2.0
+	 * @var string
+	 */
+	private const TERM_UNIT_PATTERN = '/^term-(\d+)-([a-z0-9_]+)$/';
+
+	/**
+	 * Export "type" of classic menu items (a post type that is not in the
+	 * "Що перекладати" list).
+	 *
+	 * @since 1.2.0
+	 * @var string
+	 */
+	private const MENU_TYPE = 'nav_menu_item';
+
+	/**
+	 * Prefix of the export "type" value of a taxonomy (`tax-product_cat`).
+	 *
+	 * @since 1.2.0
+	 * @var string
+	 */
+	private const TAXONOMY_PREFIX = 'tax-';
+
+	/**
 	 * Posts loaded and written per step of an export: memory stays flat however
 	 * many posts the site has.
 	 *
@@ -169,6 +202,50 @@ class Exchange {
 	}
 
 	/**
+	 * Post types an import may write: the translatable ones and menu items.
+	 *
+	 * @since 1.2.0
+	 * @return string[]
+	 */
+	private function get_import_post_types() {
+		return array_merge( $this->get_exchange_post_types(), array( self::MENU_TYPE ) );
+	}
+
+	/**
+	 * Taxonomies whose terms can be exchanged (those with an admin screen).
+	 *
+	 * @since 1.2.0
+	 * @return array<string, string> Slug => label.
+	 */
+	public static function get_exchange_taxonomies() {
+		$list = array();
+
+		foreach ( get_taxonomies( array( 'show_ui' => true ), 'objects' ) as $slug => $object ) {
+			if ( in_array( $slug, array( 'nav_menu', 'post_format', 'link_category' ), true ) ) {
+				continue;
+			}
+			$list[ (string) $slug ] = isset( $object->labels->name ) ? (string) $object->labels->name : (string) $slug;
+		}
+
+		return $list;
+	}
+
+	/**
+	 * Taxonomy slug of an export "type" value, '' when it is not a taxonomy.
+	 *
+	 * @since 1.2.0
+	 * @param string $type_slug Export type value.
+	 * @return string
+	 */
+	private function taxonomy_of_type( $type_slug ) {
+		if ( 0 !== strpos( $type_slug, self::TAXONOMY_PREFIX ) ) {
+			return '';
+		}
+
+		return substr( $type_slug, strlen( self::TAXONOMY_PREFIX ) );
+	}
+
+	/**
 	 * Post meta keys exported/imported next to the post fields.
 	 *
 	 * With Rank Math: SEO title, SEO description and focus keywords. With
@@ -234,7 +311,12 @@ class Exchange {
 
 		$type_slug = sanitize_key( $this->read_request_value( 'post_type' ) );
 
-		if ( ! in_array( $type_slug, $this->get_exchange_post_types(), true ) ) {
+		$taxonomy = $this->taxonomy_of_type( $type_slug );
+		$known    = in_array( $type_slug, $this->get_exchange_post_types(), true )
+			|| self::MENU_TYPE === $type_slug
+			|| ( '' !== $taxonomy && isset( self::get_exchange_taxonomies()[ $taxonomy ] ) );
+
+		if ( ! $known ) {
 			wp_die( esc_html__( 'Оберіть, що перекладати, зі списку.', 'factorial2000-translator' ), '', array( 'back_link' => true ) );
 		}
 
@@ -249,6 +331,21 @@ class Exchange {
 	 * @return int[]
 	 */
 	private function export_post_ids( $type_slug ) {
+		$taxonomy = $this->taxonomy_of_type( $type_slug );
+		if ( '' !== $taxonomy ) {
+			$ids = get_terms(
+				array(
+					'taxonomy'   => $taxonomy,
+					'hide_empty' => false,
+					'fields'     => 'ids',
+					'orderby'    => 'term_id',
+					'order'      => 'ASC',
+				)
+			);
+
+			return is_array( $ids ) ? array_map( 'intval', $ids ) : array();
+		}
+
 		$query = new \WP_Query(
 			array(
 				'post_type'        => $type_slug,
@@ -278,6 +375,11 @@ class Exchange {
 			return array();
 		}
 
+		$taxonomy = $this->taxonomy_of_type( $type_slug );
+		if ( '' !== $taxonomy ) {
+			return $this->load_export_terms( $ids, $taxonomy );
+		}
+
 		$query = new \WP_Query(
 			array(
 				'post_type'        => $type_slug,
@@ -291,6 +393,29 @@ class Exchange {
 		);
 
 		return is_array( $query->posts ) ? $query->posts : array();
+	}
+
+	/**
+	 * Load the terms of one export step with the stored (all-language) texts.
+	 *
+	 * Straight from the tables: get_term() would hand out the translated name.
+	 *
+	 * @since 1.2.0
+	 * @param int[]  $ids      Term IDs.
+	 * @param string $taxonomy Taxonomy slug.
+	 * @return object[] Rows with term_id, name, description.
+	 */
+	private function load_export_terms( $ids, $taxonomy ) {
+		global $wpdb;
+
+		$ids          = array_map( 'intval', $ids );
+		$placeholders = implode( ', ', array_fill( 0, count( $ids ), '%d' ) );
+		$args         = array_merge( array( $taxonomy ), $ids );
+
+		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- placeholders are %d only; raw texts on purpose.
+		$rows = $wpdb->get_results( $wpdb->prepare( "SELECT t.term_id, t.name, tt.description FROM {$wpdb->terms} t INNER JOIN {$wpdb->term_taxonomy} tt ON tt.term_id = t.term_id WHERE tt.taxonomy = %s AND t.term_id IN ({$placeholders}) ORDER BY t.term_id ASC", $args ) );
+
+		return is_array( $rows ) ? $rows : array();
 	}
 
 	/**
@@ -334,11 +459,23 @@ class Exchange {
 		$meta_keys = $this->get_exchange_meta_keys();
 
 		foreach ( $posts as $single ) {
+			if ( isset( $single->term_id ) ) {
+				foreach ( self::TERM_FIELDS as $field_name ) {
+					$xml .= $this->build_unit( 'term-' . (int) $single->term_id . '-' . $field_name, isset( $single->{$field_name} ) ? (string) $single->{$field_name} : '', $source_code, $target_code );
+				}
+				continue;
+			}
+
 			$post_id = (int) $single->ID;
 
 			foreach ( self::EXCHANGE_FIELDS as $field_name ) {
 				$raw_value = isset( $single->{$field_name} ) ? (string) $single->{$field_name} : '';
 				$xml      .= $this->build_trans_unit( $post_id, $field_name, $raw_value, $source_code, $target_code );
+			}
+
+			// Menu items have no SEO or Prom.ua fields.
+			if ( isset( $single->post_type ) && self::MENU_TYPE === $single->post_type ) {
+				continue;
 			}
 
 			// Empty fields too: the file then lists every field a post has, so a
@@ -380,10 +517,23 @@ class Exchange {
 	 * @return string XML of the unit.
 	 */
 	private function build_trans_unit( $post_id, $field, $raw_value, $source_code, $target_code ) {
+		return $this->build_unit( 'post-' . (int) $post_id . '-' . $field, $raw_value, $source_code, $target_code );
+	}
+
+	/**
+	 * One XLIFF trans-unit with a ready unit id.
+	 *
+	 * @since 1.2.0
+	 * @param string $unit_id     Unit id (`post-12-post_title`, `term-5-name`).
+	 * @param string $raw_value   Stored value.
+	 * @param string $source_code Source language code.
+	 * @param string $target_code Target language code.
+	 * @return string XML of the unit.
+	 */
+	private function build_unit( $unit_id, $raw_value, $source_code, $target_code ) {
 		$ml_values   = Strings::decode( $raw_value );
 		$source_text = isset( $ml_values[ $source_code ] ) ? (string) $ml_values[ $source_code ] : '';
 		$target_text = isset( $ml_values[ $target_code ] ) ? (string) $ml_values[ $target_code ] : '';
-		$unit_id     = 'post-' . (int) $post_id . '-' . $field;
 
 		$xml  = '      <trans-unit id="' . esc_attr( $unit_id ) . '" resname="' . esc_attr( $unit_id ) . '">' . "\n";
 		$xml .= '        <source><![CDATA[' . $this->escape_cdata_segment( $source_text ) . ']]></source>' . "\n";
@@ -663,8 +813,11 @@ class Exchange {
 		}
 
 		$language_map  = Languages::get_languages();
-		$allowed_types = $this->get_exchange_post_types();
+		$allowed_types = $this->get_import_post_types();
 		$meta_keys     = $this->get_exchange_meta_keys();
+		$term_grouped  = array();
+		$term_sources  = array();
+		$saved_terms   = array();
 		$code          = '';
 		$source_code   = '';
 		$file_depth    = -1;
@@ -694,12 +847,21 @@ class Exchange {
 					}
 				} elseif ( 'trans-unit' === $reader->localName && '' !== $code ) {
 					list( $unit_id, $unit_text, $source_text ) = $this->read_unit( $reader );
-					$this->collect_unit( $grouped, $unit_id, $unit_text, $allowed_types, $meta_keys, $sources, '' !== $source_code ? $source_text : '' );
+					if ( 0 === strpos( $unit_id, 'term-' ) ) {
+						$this->collect_term_unit( $term_grouped, $term_sources, $unit_id, $unit_text, '' !== $source_code ? $source_text : '' );
+					} else {
+						$this->collect_unit( $grouped, $unit_id, $unit_text, $allowed_types, $meta_keys, $sources, '' !== $source_code ? $source_text : '' );
+					}
 
-					if ( count( $grouped + $sources ) >= self::IMPORT_FLUSH ) {
+					if ( count( $grouped + $sources ) + count( $term_grouped + $term_sources ) >= self::IMPORT_FLUSH ) {
 						$this->persist_updates( $grouped, $code, $saved, $sources, $source_code );
-						$grouped = array();
-						$sources = array();
+						if ( array() !== $term_grouped || array() !== $term_sources ) {
+							$this->persist_term_updates( $term_grouped, $code, $saved_terms, $term_sources, $source_code );
+						}
+						$grouped      = array();
+						$sources      = array();
+						$term_grouped = array();
+						$term_sources = array();
 						if ( function_exists( 'wp_cache_flush_runtime' ) ) {
 							wp_cache_flush_runtime();
 						}
@@ -728,8 +890,11 @@ class Exchange {
 		if ( '' !== $code && ( array() !== $grouped || array() !== $sources ) ) {
 			$this->persist_updates( $grouped, $code, $saved, $sources, $source_code );
 		}
+		if ( '' !== $code && ( array() !== $term_grouped || array() !== $term_sources ) ) {
+			$this->persist_term_updates( $term_grouped, $code, $saved_terms, $term_sources, $source_code );
+		}
 
-		return array( count( $saved ), $code, $damaged );
+		return array( count( $saved ) + count( $saved_terms ), $code, $damaged );
 	}
 
 	/**
@@ -817,6 +982,148 @@ class Exchange {
 				$saved[ (int) $post_id ] = true;
 			}
 		}
+	}
+
+	/**
+	 * Fold one term trans-unit (`term-{id}-name|description`) into the pending updates.
+	 *
+	 * The taxonomy is checked later, when the term is saved.
+	 *
+	 * @since 1.2.0
+	 * @param array<int, array<string, string>> $grouped     Term ID => field => target text (updated).
+	 * @param array<int, array<string, string>> $sources     Term ID => field => source text (updated).
+	 * @param string                            $unit_id     The id of the <trans-unit>.
+	 * @param string                            $text        Text of its <target>.
+	 * @param string                            $source_text Text of its <source> ('' when the source is not imported).
+	 * @return void
+	 */
+	private function collect_term_unit( array &$grouped, array &$sources, $unit_id, $text, $source_text = '' ) {
+		if ( ( '' === $text && '' === trim( (string) $source_text ) ) || 1 !== preg_match( self::TERM_UNIT_PATTERN, $unit_id, $matches ) ) {
+			return;
+		}
+
+		$term_id = (int) $matches[1];
+		$field   = $matches[2];
+		if ( $term_id <= 0 || ! in_array( $field, self::TERM_FIELDS, true ) ) {
+			return;
+		}
+
+		if ( '' !== $text ) {
+			$grouped[ $term_id ][ $field ] = $text;
+		}
+		if ( '' !== trim( (string) $source_text ) ) {
+			$sources[ $term_id ][ $field ] = (string) $source_text;
+		}
+	}
+
+	/**
+	 * Write term names and descriptions, merging only the file's languages.
+	 *
+	 * Terms are found by term ID only; nothing is ever created and no slug
+	 * changes. A term whose taxonomy is not exchangeable, or whose values do not
+	 * change, is left alone.
+	 *
+	 * @since 1.2.0
+	 * @param array<int, array<string, string>> $grouped     Term ID => field => target text.
+	 * @param string                            $target_code Target language code.
+	 * @param array<int, true>                  $saved       IDs of saved terms (updated).
+	 * @param array<int, array<string, string>> $sources     Term ID => field => source text.
+	 * @param string                            $source_code Source language code ('' = sources are not imported).
+	 * @return void
+	 */
+	private function persist_term_updates( $grouped, $target_code, array &$saved, $sources = array(), $source_code = '' ) {
+		global $wpdb;
+
+		$taxonomies = self::get_exchange_taxonomies();
+
+		foreach ( array_keys( $grouped + (array) $sources ) as $term_id ) {
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- raw (all-language) values on purpose.
+			$row = $wpdb->get_row( $wpdb->prepare( "SELECT t.name, t.slug, tt.description, tt.taxonomy FROM {$wpdb->terms} t INNER JOIN {$wpdb->term_taxonomy} tt ON tt.term_id = t.term_id WHERE t.term_id = %d LIMIT 1", (int) $term_id ), ARRAY_A );
+			if ( ! is_array( $row ) || ! isset( $taxonomies[ $row['taxonomy'] ] ) ) {
+				continue;
+			}
+
+			$fields = isset( $grouped[ $term_id ] ) ? $grouped[ $term_id ] : array();
+			$edited = ( '' !== $source_code && isset( $sources[ $term_id ] ) ) ? $sources[ $term_id ] : array();
+			$name   = null;
+			$desc   = null;
+
+			foreach ( array_unique( array_merge( array_keys( $fields ), array_keys( $edited ) ) ) as $field ) {
+				$current = (string) $row[ $field ];
+				$value   = $current;
+				if ( isset( $edited[ $field ] ) && $this->differs_from_stored( $current, $edited[ $field ], $source_code ) ) {
+					$value = Strings::merge( $value, $edited[ $field ], $source_code );
+				}
+				if ( isset( $fields[ $field ] ) ) {
+					$value = Strings::merge( $value, $fields[ $field ], $target_code );
+				}
+				if ( $value === $current ) {
+					continue;
+				}
+				if ( 'name' === $field ) {
+					$name = $value;
+				} else {
+					$desc = $value;
+				}
+			}
+
+			if ( null === $name && null === $desc ) {
+				continue;
+			}
+
+			$name = null === $name ? (string) $row['name'] : $name;
+			$desc = null === $desc ? (string) $row['description'] : $desc;
+			if ( $this->write_term( (int) $term_id, (string) $row['taxonomy'], (string) $row['slug'], $name, $desc ) ) {
+				$saved[ (int) $term_id ] = true;
+			}
+		}
+
+		// One flush at the end of the step, not per term.
+		delete_transient( 'wc_attribute_taxonomies' );
+		Term_Index::flush();
+	}
+
+	/**
+	 * Save a term's name and description with wp_update_term().
+	 *
+	 * Never creates a term and never changes the term ID or slug: the stored
+	 * slug is passed back explicitly. Both values are complete (tagged), so the
+	 * save-time merge keeps them. The stored result is checked in the table; if
+	 * a hook altered it, the values are written straight and the caches dropped.
+	 *
+	 * @since 1.2.0
+	 * @param int    $term_id  Term ID.
+	 * @param string $taxonomy Taxonomy.
+	 * @param string $slug     Stored slug.
+	 * @param string $name     Complete name.
+	 * @param string $desc     Complete description.
+	 * @return bool Whether the term was written.
+	 */
+	private function write_term( $term_id, $taxonomy, $slug, $name, $desc ) {
+		global $wpdb;
+
+		$result = wp_update_term(
+			$term_id,
+			$taxonomy,
+			array(
+				'name'        => $name,
+				'slug'        => $slug,
+				'description' => $desc,
+			)
+		);
+		if ( is_wp_error( $result ) ) {
+			return false;
+		}
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- raw (all-language) values on purpose.
+		$stored = $wpdb->get_row( $wpdb->prepare( "SELECT t.name, t.slug, tt.description FROM {$wpdb->terms} t INNER JOIN {$wpdb->term_taxonomy} tt ON tt.term_id = t.term_id WHERE t.term_id = %d LIMIT 1", $term_id ), ARRAY_A );
+		if ( is_array( $stored ) && ( $stored['name'] !== $name || $stored['description'] !== $desc || $stored['slug'] !== $slug ) ) {
+			$wpdb->update( $wpdb->terms, array( 'name' => $name, 'slug' => $slug ), array( 'term_id' => $term_id ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- repair after a hook changed the value.
+			$wpdb->update( $wpdb->term_taxonomy, array( 'description' => $desc ), array( 'term_id' => $term_id, 'taxonomy' => $taxonomy ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+			clean_term_cache( $term_id, $taxonomy );
+		}
+
+		return true;
 	}
 
 	/**

@@ -115,6 +115,7 @@ namespace F2000TR\Tests {
 			\f2000tr_tests_reset();
 			require_once dirname( __DIR__ ) . '/includes/class-strings.php';
 			require_once dirname( __DIR__ ) . '/includes/class-languages.php';
+			require_once dirname( __DIR__ ) . '/includes/class-term-index.php';
 			require_once dirname( __DIR__ ) . '/includes/class-cleanup.php';
 
 			\update_option(
@@ -221,6 +222,13 @@ namespace F2000TR\Tests {
 		public function test_unicode_escaped_json_strings_are_handled(): void {
 			$s = $this->stat();
 			$this->assertSame( '{"t":"Так"}', Cleanup::strip_value( '{"t":"[:uk]Так[:en]Yes[:]"}', $s ) );
+		}
+
+		public function test_scope_lists_split_terms_and_menus_from_the_whole_site(): void {
+			$lists = Cleanup::scope_lists();
+			$this->assertSame( array( 'terms', 'term_taxonomy', 'termmeta' ), array_column( $lists['terms'], 'key' ) );
+			$this->assertSame( array( 'menu_items' ), array_column( $lists['menus'], 'key' ) );
+			$this->assertSame( array( 'posts', 'postmeta', 'terms', 'term_taxonomy', 'termmeta', 'options' ), array_column( $lists['all'], 'key' ) );
 		}
 
 		public function test_stage_list_has_labels_for_every_stage(): void {

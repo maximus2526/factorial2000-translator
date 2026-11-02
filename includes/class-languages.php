@@ -24,6 +24,7 @@ class Languages {
 	const OPTION_DEFAULT        = 'f2000tr_main_language';
 	const OPTION_USE_PREFIX     = 'f2000tr_prefix_main_language';
 	const OPTION_BROWSER_DETECT = 'f2000tr_detect_browser_language';
+	const OPTION_AUTOMATION     = 'f2000tr_automation_language';
 
 	const QUERY_PUBLIC    = 'lang';
 	const QUERY_DASHBOARD = 'content_lang';
@@ -33,6 +34,14 @@ class Languages {
 	const SWITCH_OFF      = 'no';
 	const BASE_CODE       = 'uk';
 	const SERVER_KEY      = 'REQUEST_URI';
+	const HEADER_KEY      = 'HTTP_X_F2000TR_LANG';
+
+	/**
+	 * Languages forced by with_language(), innermost last.
+	 *
+	 * @var string[]
+	 */
+	private static $forced = array();
 
 	/**
 	 * Languages offered in the "Add language" picker: code => [native name, WP locale].
@@ -148,6 +157,69 @@ class Languages {
 	}
 
 	/**
+	 * Language asked for by the X-F2000TR-Lang request header (REST clients, importers).
+	 *
+	 * @return string Sanitized code or ''.
+	 */
+	private static function header_code() {
+		if ( ! isset( $_SERVER[ self::HEADER_KEY ] ) || ! is_string( $_SERVER[ self::HEADER_KEY ] ) ) {
+			return '';
+		}
+		return sanitize_key( wp_unslash( $_SERVER[ self::HEADER_KEY ] ) );
+	}
+
+	/**
+	 * Whether the request has no visitor behind it: cron, WP-CLI or a REST call.
+	 *
+	 * @return bool
+	 */
+	private static function is_automated_request() {
+		return ( function_exists( 'wp_doing_cron' ) && wp_doing_cron() )
+			|| ( defined( 'WP_CLI' ) && WP_CLI )
+			|| ( defined( 'REST_REQUEST' ) && REST_REQUEST );
+	}
+
+	/**
+	 * Language of cron, WP-CLI and REST requests that did not ask for one.
+	 *
+	 * The "Мова запису для автоматичних процесів" setting; the main language
+	 * while it is empty or not enabled.
+	 *
+	 * @return string Language code.
+	 */
+	public static function get_automation_language() {
+		$code = sanitize_key( (string) get_option( self::OPTION_AUTOMATION, '' ) );
+
+		return ( '' !== $code && self::is_enabled( $code ) ) ? $code : self::get_default_language();
+	}
+
+	/**
+	 * Run a callback with another current language (importers, sync jobs).
+	 *
+	 * Nests; the language is restored even when the callback throws. A code
+	 * that is not enabled is ignored (the callback runs in the current language).
+	 *
+	 * @param string   $code     Language code.
+	 * @param callable $callback Code to run.
+	 * @return mixed What the callback returns.
+	 */
+	public static function with_language( $code, $callback ) {
+		$code   = sanitize_key( (string) $code );
+		$forced = '' !== $code && self::is_enabled( $code );
+
+		if ( $forced ) {
+			self::$forced[] = $code;
+		}
+		try {
+			return call_user_func( $callback );
+		} finally {
+			if ( $forced ) {
+				array_pop( self::$forced );
+			}
+		}
+	}
+
+	/**
 	 * First path segment of the current request.
 	 *
 	 * @return string Sanitized segment or ''.
@@ -216,7 +288,7 @@ class Languages {
 	 * @return string Enabled code or ''.
 	 */
 	private static function frontend_code() {
-		foreach ( array( self::query_code( self::QUERY_PUBLIC ), self::path_code() ) as $code ) {
+		foreach ( array( self::query_code( self::QUERY_PUBLIC ), self::header_code(), self::path_code() ) as $code ) {
 			if ( '' !== $code && self::is_enabled( $code ) ) {
 				return $code;
 			}
@@ -288,10 +360,20 @@ class Languages {
 			return self::get_default_language();
 		}
 
+		if ( array() !== self::$forced ) {
+			/** This filter is documented below. */
+			return apply_filters( 'f2000tr_current_language', end( self::$forced ) );
+		}
+
 		$resolving    = true;
 		$in_dashboard = ( function_exists( 'is_admin' ) && is_admin() ) || self::is_editor_rest_request();
 		$picked       = $in_dashboard ? self::dashboard_code() : self::frontend_code();
 		$resolving    = false;
+
+		// Nobody picked a language and nobody is looking at the page: write in the automation language.
+		if ( '' === $picked && ! $in_dashboard && self::is_automated_request() ) {
+			$picked = self::get_automation_language();
+		}
 
 		/**
 		 * Filter the current language.

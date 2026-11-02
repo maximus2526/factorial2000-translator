@@ -8,6 +8,7 @@
 defined( 'ABSPATH' ) || exit;
 
 use F2000TR\Languages;
+use F2000TR\Taxonomies_Menus;
 
 defined( 'F2000TR_LANG_CODE_PATTERN' ) || define( 'F2000TR_LANG_CODE_PATTERN', '/^[a-z]{2}(-[a-z]{2,})?$/' );
 defined( 'F2000TR_LOCALE_PATTERN' ) || define( 'F2000TR_LOCALE_PATTERN', '/^[a-z]{2,3}(_[A-Z]{2})?$/' );
@@ -143,6 +144,20 @@ function f2000tr_sanitize_yes_no( $value ) {
 }
 
 /**
+ * Sanitize the language of automated processes: an enabled language, or '' (= main).
+ *
+ * @param mixed $value Raw value.
+ * @return string
+ */
+function f2000tr_sanitize_automation_language( $value ) {
+	$code   = is_string( $value ) ? strtolower( trim( $value ) ) : '';
+	$posted = f2000tr_get_posted_language_rows();
+	$known  = ! empty( $posted ) ? $posted : f2000tr_get_language_rows();
+
+	return ( f2000tr_is_valid_language_code( $code ) && isset( $known[ $code ] ) ) ? $code : '';
+}
+
+/**
  * Sanitize translatable post types (falls back to posts + pages).
  *
  * @param mixed $value Raw value.
@@ -173,6 +188,10 @@ function f2000tr_settings_init() {
 	register_setting( $group, Languages::OPTION_USE_PREFIX, array( 'sanitize_callback' => 'f2000tr_sanitize_yes_no' ) );
 	register_setting( $group, Languages::OPTION_BROWSER_DETECT, array( 'sanitize_callback' => 'f2000tr_sanitize_yes_no' ) );
 	register_setting( $group, 'f2000tr_post_types', array( 'sanitize_callback' => 'f2000tr_sanitize_post_types' ) );
+	register_setting( $group, Taxonomies_Menus::OPTION_TERMS, array( 'sanitize_callback' => 'f2000tr_sanitize_yes_no' ) );
+	register_setting( $group, Taxonomies_Menus::OPTION_MENUS, array( 'sanitize_callback' => 'f2000tr_sanitize_yes_no' ) );
+	register_setting( $group, Taxonomies_Menus::OPTION_FALLBACK, array( 'sanitize_callback' => 'f2000tr_sanitize_yes_no' ) );
+	register_setting( $group, Languages::OPTION_AUTOMATION, array( 'sanitize_callback' => 'f2000tr_sanitize_automation_language' ) );
 
 	add_settings_section( 'f2000tr_section_languages', __( 'Мови сайту', 'factorial2000-translator' ), 'f2000tr_render_languages_section', $page );
 	add_settings_field( 'f2000tr_languages', '', 'f2000tr_languages_render', $page, 'f2000tr_section_languages', array( 'class' => 'f2000tr-row--full' ) );
@@ -183,6 +202,10 @@ function f2000tr_settings_init() {
 
 	add_settings_section( 'f2000tr_section_post_types', __( 'Що перекладати', 'factorial2000-translator' ), 'f2000tr_render_post_types_section', $page );
 	add_settings_field( 'f2000tr_post_types', '', 'f2000tr_post_types_render', $page, 'f2000tr_section_post_types', array( 'class' => 'f2000tr-row--full' ) );
+	add_settings_field( Taxonomies_Menus::OPTION_TERMS, __( 'Рубрики, мітки, атрибути', 'factorial2000-translator' ), 'f2000tr_terms_render', $page, 'f2000tr_section_post_types' );
+	add_settings_field( Taxonomies_Menus::OPTION_FALLBACK, __( 'Показувати непереклад', 'factorial2000-translator' ), 'f2000tr_fallback_render', $page, 'f2000tr_section_urls' );
+	add_settings_field( Languages::OPTION_AUTOMATION, __( 'Мова запису для автоматичних процесів', 'factorial2000-translator' ), 'f2000tr_automation_render', $page, 'f2000tr_section_urls' );
+	add_settings_field( Taxonomies_Menus::OPTION_MENUS, __( 'Меню', 'factorial2000-translator' ), 'f2000tr_menus_render', $page, 'f2000tr_section_post_types' );
 }
 add_action( 'admin_init', 'f2000tr_settings_init' );
 
@@ -231,7 +254,7 @@ function f2000tr_render_languages_section() {
  * @return void
  */
 function f2000tr_render_post_types_section() {
-	echo '<p class="f2000tr-panel__intro">' . esc_html__( 'Меню, рубрики та назва сайту перекладаються завжди.', 'factorial2000-translator' ) . '</p>';
+	echo '<p class="f2000tr-panel__intro">' . esc_html__( 'Назва сайту перекладається завжди. Рубрики, мітки, атрибути й меню можна вимкнути: тоді їхні поля редагуються як звичайні, в одній мові.', 'factorial2000-translator' ) . '</p>';
 }
 
 // ----------------------------------------------------------------------------
@@ -306,13 +329,14 @@ function f2000tr_languages_render() {
  * @param string $option  Option name.
  * @param string $label   Checkbox text.
  * @param string $hint    One-line hint.
+ * @param string $default Value used while the option is not saved yet.
  * @return void
  */
-function f2000tr_render_toggle( $option, $label, $hint ) {
+function f2000tr_render_toggle( $option, $label, $hint, $default = 'no' ) {
 	?>
 	<input type="hidden" name="<?php echo esc_attr( $option ); ?>" value="no">
 	<label>
-		<input type="checkbox" name="<?php echo esc_attr( $option ); ?>" value="yes" <?php checked( get_option( $option, 'no' ), 'yes' ); ?>>
+		<input type="checkbox" name="<?php echo esc_attr( $option ); ?>" value="yes" <?php checked( get_option( $option, $default ), 'yes' ); ?>>
 		<?php echo esc_html( $label ); ?>
 	</label>
 	<p class="description"><?php echo esc_html( $hint ); ?></p>
@@ -362,5 +386,65 @@ function f2000tr_post_types_render() {
 			</label>
 		<?php endforeach; ?>
 	</fieldset>
+	<?php
+}
+
+/**
+ * "Рубрики, мітки, атрибути".
+ *
+ * @return void
+ */
+function f2000tr_terms_render() {
+	f2000tr_render_toggle(
+		Taxonomies_Menus::OPTION_TERMS,
+		__( 'Перекладати назви та описи рубрик, міток і атрибутів', 'factorial2000-translator' ),
+		__( 'Вимкніть, якщо поля терміна треба редагувати без вкладок мов. Вже збережені переклади нікуди не діваються: на сайті показується основна мова. Прибрати їх можна на вкладці «Прибрати переклади».', 'factorial2000-translator' ),
+		'yes'
+	);
+}
+
+/**
+ * "Меню".
+ *
+ * @return void
+ */
+function f2000tr_menus_render() {
+	f2000tr_render_toggle(
+		Taxonomies_Menus::OPTION_MENUS,
+		__( 'Перекладати пункти меню', 'factorial2000-translator' ),
+		__( 'Перемикач мов у меню працює й за вимкненого перекладу. Вже збережені переклади пунктів прибираються на вкладці «Прибрати переклади».', 'factorial2000-translator' ),
+		'yes'
+	);
+}
+
+/**
+ * "Показувати непереклад".
+ *
+ * @return void
+ */
+function f2000tr_fallback_render() {
+	f2000tr_render_toggle(
+		Taxonomies_Menus::OPTION_FALLBACK,
+		__( 'Показувати назву терміна в іншій мові, якщо в потрібній її немає', 'factorial2000-translator' ),
+		__( 'Порядок: поточна мова, основна, перша наявна. Без цього такий термін показується порожнім.', 'factorial2000-translator' ),
+		'yes'
+	);
+}
+
+/**
+ * "Мова запису для автоматичних процесів".
+ *
+ * @return void
+ */
+function f2000tr_automation_render() {
+	$saved = (string) get_option( Languages::OPTION_AUTOMATION, '' );
+	?>
+	<select name="<?php echo esc_attr( Languages::OPTION_AUTOMATION ); ?>" id="f2000tr-automation-language">
+		<option value=""><?php esc_html_e( 'Основна мова', 'factorial2000-translator' ); ?></option>
+		<?php foreach ( Languages::get_languages() as $code => $language ) : ?>
+			<option value="<?php echo esc_attr( $code ); ?>" <?php selected( $saved, $code ); ?>><?php echo esc_html( $language['name'] ); ?></option>
+		<?php endforeach; ?>
+	</select>
+	<p class="description"><?php esc_html_e( 'Мова для cron, WP-CLI та REST-запитів, у яких мову не вказано (?lang=, заголовок X-F2000TR-Lang, префікс /xx/). Імпортери можуть задати мову самі: F2000TR\Languages::with_language().', 'factorial2000-translator' ); ?></p>
 	<?php
 }

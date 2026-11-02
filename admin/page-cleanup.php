@@ -73,6 +73,17 @@ $f2000tr_restored = isset( $_GET['f2000tr_restored'] ) ? absint( wp_unslash( $_G
 				</div>
 			</section>
 
+			<section class="f2000tr-panel">
+				<header class="f2000tr-panel__head"><h2 class="f2000tr-panel__title"><?php esc_html_e( 'Окремо: рубрики й меню', 'factorial2000-translator' ); ?></h2></header>
+				<div class="f2000tr-panel__body">
+					<p><?php esc_html_e( 'Прибирає переклади лише в одній частині сайту. Лишається основна мова, копія створюється так само. Скасувати можна кнопкою «Повернути переклади» (діє на останнє прибирання).', 'factorial2000-translator' ); ?></p>
+					<p>
+						<button type="button" class="button f2000tr-cleanup-danger" id="f2000tr-cleanup-terms"><?php esc_html_e( 'Прибрати переклади рубрик, міток, атрибутів', 'factorial2000-translator' ); ?></button>
+						<button type="button" class="button f2000tr-cleanup-danger" id="f2000tr-cleanup-menus"><?php esc_html_e( 'Прибрати переклади меню', 'factorial2000-translator' ); ?></button>
+					</p>
+				</div>
+			</section>
+
 			<?php if ( null !== $f2000tr_last && 0 === $f2000tr_last['restored'] ) : ?>
 				<section class="f2000tr-panel">
 					<header class="f2000tr-panel__head"><h2 class="f2000tr-panel__title"><?php esc_html_e( 'Скасувати', 'factorial2000-translator' ); ?></h2></header>

@@ -155,6 +155,30 @@ namespace F2000TR\Tests {
             return isset( $stored[ $field ] ) ? (string) $stored[ $field ] : '';
         }
 
+        public function test_build_unit_exports_the_source_and_target_text_of_a_term(): void {
+            $xml = $this->call_private( $this->exchange(), 'build_unit', array( 'term-5-name', '[:uk]Одяг[:en]Clothes[:]', 'uk', 'en' ) );
+
+            $this->assertStringContainsString( 'id="term-5-name"', $xml );
+            $this->assertStringContainsString( '<source><![CDATA[Одяг]]></source>', $xml );
+            $this->assertStringContainsString( '<target><![CDATA[Clothes]]></target>', $xml );
+        }
+
+        public function test_collect_term_unit_accepts_name_and_description_only(): void {
+            $grouped = array();
+            $sources = array();
+            $this->call_private(
+                $this->exchange(),
+                'collect_term_unit',
+                array( &$grouped, &$sources, 'term-5-name', 'Clothes', 'Одяг' )
+            );
+            $this->call_private( $this->exchange(), 'collect_term_unit', array( &$grouped, &$sources, 'term-5-slug', 'x', '' ) );
+            $this->call_private( $this->exchange(), 'collect_term_unit', array( &$grouped, &$sources, 'term-0-name', 'x', '' ) );
+            $this->call_private( $this->exchange(), 'collect_term_unit', array( &$grouped, &$sources, 'term-6-description', '', '' ) );
+
+            $this->assertSame( array( 5 => array( 'name' => 'Clothes' ) ), $grouped );
+            $this->assertSame( array( 5 => array( 'name' => 'Одяг' ) ), $sources );
+        }
+
         public function test_import_reads_a_valid_unit_and_merges_the_language(): void {
             $this->put_post_object( 12, array( 'post_title' => '[:en]Hello[:uk]Привіт[:]', 'post_content' => '[:en]Body[:uk]Тіло[:]' ) );
 

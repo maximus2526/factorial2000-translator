@@ -16,6 +16,8 @@
 	var buttons  = [
 		document.getElementById( 'f2000tr-cleanup-dry' ),
 		document.getElementById( 'f2000tr-cleanup-run' ),
+		document.getElementById( 'f2000tr-cleanup-terms' ),
+		document.getElementById( 'f2000tr-cleanup-menus' ),
 		document.getElementById( 'f2000tr-cleanup-undo' )
 	].filter( Boolean );
 	var busy = false;
@@ -74,9 +76,10 @@
 	 * @param {Function} onBatch  Receives each reply.
 	 * @param {Function} onDone   Called after the last stage.
 	 * @param {Function} label    Stage label formatter.
+	 * @param {string}   scope    all | terms | menus (stages to walk).
 	 */
-	function walk( params, onBatch, onDone, label ) {
-		var stages = cfg.stages.slice();
+	function walk( params, onBatch, onDone, label, scope ) {
+		var stages = ( ( cfg.scopes && cfg.scopes[ scope || 'all' ] ) || cfg.stages ).slice();
 		var index = 0;
 		var cursor = 0;
 
@@ -135,8 +138,10 @@
 
 	/* ---- Run: write backup, change values, finish. ---- */
 
-	function runCleanup() {
-		if ( busy || ! window.confirm( cfg.i18n.confirmRun ) ) {
+	function runCleanup( scope ) {
+		scope = 'terms' === scope || 'menus' === scope ? scope : 'all';
+		var confirmText = { all: cfg.i18n.confirmRun, terms: cfg.i18n.confirmTerms, menus: cfg.i18n.confirmMenus }[ scope ];
+		if ( busy || ! window.confirm( confirmText ) ) {
 			return;
 		}
 		setBusy( true );
@@ -148,7 +153,7 @@
 					{ mode: 'run', step: 'batch', run: start.run },
 					function () {},
 					function () {
-						dispatch( { mode: 'run', step: 'finish', run: start.run } )
+						dispatch( { mode: 'run', step: 'finish', run: start.run, scope: scope } )
 							.then( function ( done ) {
 								window.location.href = cfg.returnUrl + '&f2000tr_cleaned=' + encodeURIComponent( done.changed );
 							} )
@@ -156,7 +161,8 @@
 					},
 					function ( stageLabel ) {
 						return fill( cfg.i18n.removing, [ stageLabel ] );
-					}
+					},
+					scope
 				);
 			} )
 			.catch( fail );
@@ -209,8 +215,18 @@
 		dryButton.addEventListener( 'click', dryRun );
 	}
 	if ( runButton ) {
-		runButton.addEventListener( 'click', runCleanup );
+		runButton.addEventListener( 'click', function () {
+			runCleanup( 'all' );
+		} );
 	}
+	[ 'terms', 'menus' ].forEach( function ( scope ) {
+		var button = document.getElementById( 'f2000tr-cleanup-' + scope );
+		if ( button ) {
+			button.addEventListener( 'click', function () {
+				runCleanup( scope );
+			} );
+		}
+	} );
 	if ( undoButton ) {
 		undoButton.addEventListener( 'click', undo );
 	}

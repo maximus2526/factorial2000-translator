@@ -76,6 +76,7 @@ function f2000tr_enqueue_cleanup_assets() {
 			'ajaxUrl'   => admin_url( 'admin-ajax.php' ),
 			'nonce'     => wp_create_nonce( \F2000TR\Cleanup::ACTION ),
 			'stages'    => \F2000TR\Cleanup::stage_list(),
+			'scopes'    => \F2000TR\Cleanup::scope_lists(),
 			'returnUrl' => admin_url( 'admin.php?page=f2000tr-exchange&tab=cleanup' ),
 			'i18n'      => array(
 				'working'    => __( 'Працюю…', 'factorial2000-translator' ),
@@ -90,6 +91,8 @@ function f2000tr_enqueue_cleanup_assets() {
 				'failed'     => __( 'Помилка:', 'factorial2000-translator' ),
 				'error'      => __( 'Запит не вдався.', 'factorial2000-translator' ),
 				'confirmRun' => __( 'Прибрати переклади на всьому сайті? Перед змінами буде створено файл копії.', 'factorial2000-translator' ),
+				'confirmTerms' => __( 'Прибрати переклади рубрик, міток і атрибутів? Перед змінами буде створено файл копії.', 'factorial2000-translator' ),
+				'confirmMenus' => __( 'Прибрати переклади меню? Перед змінами буде створено файл копії.', 'factorial2000-translator' ),
 				'confirmUndo' => __( 'Повернути переклади з останнього прибирання?', 'factorial2000-translator' ),
 			),
 		)

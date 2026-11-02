@@ -150,6 +150,54 @@ class Strings {
 	}
 
 	/**
+	 * Text of the first language that has any, in the order of the string.
+	 *
+	 * Languages that are disabled count too: this is the last resort before
+	 * showing nothing. Untagged text is returned as it is.
+	 *
+	 * @param mixed $text Tagged string.
+	 * @return mixed
+	 */
+	public static function first_text( $text ) {
+		if ( ! is_string( $text ) || ! self::has_tags( $text ) ) {
+			return $text;
+		}
+		foreach ( self::collect( (array) self::parse( $text ) ) as $chunk ) {
+			if ( '' !== trim( (string) $chunk ) ) {
+				return $chunk;
+			}
+		}
+		return '';
+	}
+
+	/**
+	 * Like translate(), but never empty for a non-empty value.
+	 *
+	 * Chain: the requested language, the main language, the first language that
+	 * has text (in the order of the string), the raw text with the tags removed.
+	 *
+	 * @param mixed  $text Tagged string.
+	 * @param string $lang Language code; current language when empty.
+	 * @return mixed
+	 */
+	public static function translate_any( $text, $lang = '' ) {
+		$text_in = $text;
+		$text    = self::translate( $text, $lang );
+		if ( ! is_string( $text_in ) || '' !== $text || '' === trim( $text_in ) ) {
+			return $text;
+		}
+
+		$first = self::first_text( $text_in );
+		if ( is_string( $first ) && '' !== $first ) {
+			return $first;
+		}
+
+		$bare = preg_replace( '/\[:(?:[a-z]{2,3}(?:-[a-z0-9]{2,8})*)?\]/i', '', $text_in );
+
+		return is_string( $bare ) ? trim( $bare ) : '';
+	}
+
+	/**
 	 * Replace every tag group in a string with the text of one language.
 	 *
 	 * A group is a run of "[:xx]text" blocks, normally closed by "[:]". Text

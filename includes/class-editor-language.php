@@ -24,16 +24,22 @@ class Editor_Language {
 	public static function init() {
 		add_action( 'admin_bar_menu', array( self::class, 'admin_bar' ), 90 );
 
-		foreach ( array( 'title_edit_pre', 'content_edit_pre', 'excerpt_edit_pre', 'edit_term_name', 'edit_term_description' ) as $hook ) {
+		$edit_hooks = array( 'title_edit_pre', 'content_edit_pre', 'excerpt_edit_pre' );
+		if ( Taxonomies_Menus::terms_enabled() ) {
+			$edit_hooks = array_merge( $edit_hooks, array( 'edit_term_name', 'edit_term_description' ) );
+		}
+		foreach ( $edit_hooks as $hook ) {
 			add_filter( $hook, array( self::class, 'single_language' ), 20 );
 		}
 
 		add_action( 'rest_api_init', array( self::class, 'register_rest_filters' ) );
-		// Term descriptions: keep the other languages on every update path (edit form, quick edit, code).
-		add_action( 'edit_terms', array( self::class, 'remember_term_description' ), 10, 2 );
-		add_action( 'edited_term_taxonomy', array( self::class, 'restore_term_languages' ), 10, 2 );
-		// New terms do not go through edit_terms; tag their description right after insert.
-		add_action( 'created_term', array( self::class, 'tag_new_term_description' ), 20, 3 );
+		if ( Taxonomies_Menus::terms_enabled() ) {
+			// Term descriptions: keep the other languages on every update path (edit form, quick edit, code).
+			add_action( 'edit_terms', array( self::class, 'remember_term_description' ), 10, 2 );
+			add_action( 'edited_term_taxonomy', array( self::class, 'restore_term_languages' ), 10, 2 );
+			// New terms do not go through edit_terms; tag their description right after insert.
+			add_action( 'created_term', array( self::class, 'tag_new_term_description' ), 20, 3 );
+		}
 
 		// Edit forms remember which language they were opened in (see Languages::FORM_FIELD).
 		add_action( 'edit_form_top', array( self::class, 'form_field' ) );

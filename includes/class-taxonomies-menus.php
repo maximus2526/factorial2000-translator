@@ -16,6 +16,18 @@ defined( 'ABSPATH' ) || exit;
 class Taxonomies_Menus {
 
 	/**
+	 * Settings: translate terms / menus ('yes' by default, 'no' turns it off).
+	 */
+	const OPTION_TERMS = 'f2000tr_translate_terms';
+	const OPTION_MENUS = 'f2000tr_translate_menus';
+
+	/**
+	 * Setting: show a term in another language when it has no text in the
+	 * requested one ('yes' by default; 'no' = only current → main language).
+	 */
+	const OPTION_FALLBACK = 'f2000tr_show_untranslated';
+
+	/**
 	 * Menu item URL replaced by one item per language.
 	 */
 	const SWITCHER_PLACEHOLDER = '#f2000tr-switcher';
@@ -76,17 +88,36 @@ class Taxonomies_Menus {
 	 * Register hooks.
 	 */
 	public function __construct() {
-		add_filter( 'term_name', array( $this, 'translate_name' ), self::READ_PRIORITY );
-		add_filter( 'get_term', array( $this, 'translate_term' ), self::READ_PRIORITY, 2 );
+		// New terms: never a second term for a name that exists in another language.
+		add_filter( 'pre_insert_term', array( $this, 'guard_insert_term' ), 5, 2 );
+		add_filter( 'term_exists', array( $this, 'guard_term_exists' ), 10, 4 );
+		Term_Index::init();
 
-		add_filter( 'wp_insert_term_data', array( $this, 'save_term' ), self::SAVE_PRIORITY, 3 );
-		add_filter( 'wp_update_term_data', array( $this, 'save_term_update' ), self::SAVE_PRIORITY, 4 );
+		if ( self::terms_enabled() ) {
+			add_filter( 'term_name', array( $this, 'translate_name' ), self::READ_PRIORITY );
+			add_filter( 'get_term', array( $this, 'translate_term' ), self::READ_PRIORITY, 2 );
+
+			add_filter( 'wp_insert_term_data', array( $this, 'save_term' ), self::SAVE_PRIORITY, 3 );
+			add_filter( 'wp_update_term_data', array( $this, 'save_term_update' ), self::SAVE_PRIORITY, 4 );
+		} else {
+			// Translation is off: tags left from earlier work must not leak to the page.
+			add_filter( 'term_name', array( $this, 'strip_name' ), self::READ_PRIORITY );
+			add_filter( 'get_term', array( $this, 'strip_term' ), self::READ_PRIORITY, 2 );
+		}
+
+		// The language switcher item works with or without menu translation.
+		add_filter( 'wp_nav_menu_objects', array( $this, 'expand_switcher_items' ), self::READ_PRIORITY, 2 );
+		add_filter( 'nav_menu_link_attributes', array( $this, 'switcher_link_attributes' ), 10, 2 );
+		add_filter( 'render_block', array( $this, 'expand_navigation_switcher' ), 10, 3 );
+
+		if ( ! self::menus_enabled() ) {
+			add_filter( 'wp_setup_nav_menu_item', array( $this, 'strip_item' ), self::READ_PRIORITY );
+			return;
+		}
 
 		// Classic menus: display.
 		add_filter( 'wp_setup_nav_menu_item', array( $this, 'translate_item' ), self::READ_PRIORITY );
 		add_filter( 'wp_get_nav_menu_items', array( $this, 'restore_raw_for_conversion' ), self::READ_PRIORITY, 3 );
-		add_filter( 'wp_nav_menu_objects', array( $this, 'expand_switcher_items' ), self::READ_PRIORITY, 2 );
-		add_filter( 'nav_menu_link_attributes', array( $this, 'switcher_link_attributes' ), 10, 2 );
 
 		// Classic menus: saving (nav-menus.php, Customizer, wp_update_nav_menu_item()).
 		add_filter( 'wp_insert_post_data', array( $this, 'merge_menu_item_fields' ), self::SAVE_PRIORITY, 2 );
@@ -96,7 +127,73 @@ class Taxonomies_Menus {
 		// Navigation block (core/navigation, -link, -submenu).
 		add_filter( 'block_core_navigation_render_inner_blocks', array( $this, 'translate_navigation_blocks' ) );
 		add_filter( 'render_block_data', array( $this, 'translate_navigation_block_data' ), 10, 1 );
-		add_filter( 'render_block', array( $this, 'expand_navigation_switcher' ), 10, 3 );
+	}
+
+	/**
+	 * Whether term names and descriptions are translated (setting, on by default).
+	 *
+	 * @return bool
+	 */
+	public static function terms_enabled() {
+		return 'no' !== get_option( self::OPTION_TERMS, 'yes' );
+	}
+
+	/**
+	 * Whether menus are translated (setting, on by default).
+	 *
+	 * @return bool
+	 */
+	public static function menus_enabled() {
+		return 'no' !== get_option( self::OPTION_MENUS, 'yes' );
+	}
+
+	/**
+	 * Main-language text of a term name (translation is off).
+	 *
+	 * @param string $name Term name.
+	 * @return string
+	 */
+	public function strip_name( $name ) {
+		return Strings::strip( $name );
+	}
+
+	/**
+	 * Main-language name and description of a term (translation is off).
+	 *
+	 * @param \WP_Term|mixed $term     Term.
+	 * @param string         $taxonomy Taxonomy (unused).
+	 * @return \WP_Term|mixed
+	 */
+	public function strip_term( $term, $taxonomy = '' ) {
+		unset( $taxonomy );
+		if ( ! $term instanceof \WP_Term ) {
+			return $term;
+		}
+		$term       = clone $term;
+		$term->name = Strings::strip( $term->name );
+		if ( isset( $term->description ) ) {
+			$term->description = Strings::strip( $term->description );
+		}
+		return $term;
+	}
+
+	/**
+	 * Main-language title, attribute title and description of a menu item
+	 * (translation is off).
+	 *
+	 * @param object $menu_item Menu item.
+	 * @return object
+	 */
+	public function strip_item( $menu_item ) {
+		if ( ! is_object( $menu_item ) ) {
+			return $menu_item;
+		}
+		foreach ( array( 'title', 'attr_title', 'description' ) as $field ) {
+			if ( isset( $menu_item->$field ) && is_string( $menu_item->$field ) ) {
+				$menu_item->$field = Strings::strip( $menu_item->$field );
+			}
+		}
+		return $menu_item;
 	}
 
 	/**
@@ -106,7 +203,29 @@ class Taxonomies_Menus {
 	 * @return string
 	 */
 	public function translate_name( $name ) {
-		return Strings::translate( $name );
+		return self::display( $name );
+	}
+
+	/**
+	 * Whether a term without text in the requested language is shown in another one.
+	 *
+	 * @return bool
+	 */
+	public static function show_untranslated() {
+		return 'no' !== get_option( self::OPTION_FALLBACK, 'yes' );
+	}
+
+	/**
+	 * Text of a term name or description in the current language.
+	 *
+	 * With "Показувати непереклад": current → main → first language with text
+	 * → the raw text without tags, never '' for a non-empty value.
+	 *
+	 * @param mixed $text Stored value.
+	 * @return mixed
+	 */
+	public static function display( $text ) {
+		return self::show_untranslated() ? Strings::translate_any( $text ) : Strings::translate( $text );
 	}
 
 	/**
@@ -124,11 +243,87 @@ class Taxonomies_Menus {
 			return $term;
 		}
 		$term       = clone $term;
-		$term->name = Strings::translate( $term->name );
+		$term->name = self::display( $term->name );
 		if ( isset( $term->description ) ) {
-			$term->description = Strings::translate( $term->description );
+			$term->description = self::display( $term->description );
 		}
 		return $term;
+	}
+
+	/**
+	 * Stop wp_insert_term() from creating a term that already exists under
+	 * another language's text (the cause of "[:ru]X[:]" copies of "[:uk]X[:]").
+	 *
+	 * The existing term gets the languages the incoming name adds; its slug and
+	 * ID stay. The error carries the existing term ID, which WordPress,
+	 * WooCommerce and REST callers use.
+	 *
+	 * @param string|\WP_Error $term     Incoming name.
+	 * @param string           $taxonomy Taxonomy.
+	 * @return string|\WP_Error
+	 */
+	public function guard_insert_term( $term, $taxonomy ) {
+		if ( ! is_string( $term ) || '' === trim( $term ) ) {
+			return $term;
+		}
+
+		$found = Term_Index::find( $term, (string) $taxonomy );
+		if ( null === $found ) {
+			$this->log_foreign_language_insert( $term, (string) $taxonomy );
+			return $term;
+		}
+
+		Term_Index::adopt_missing_languages( $found, $term, (string) $taxonomy );
+
+		return new \WP_Error( 'term_exists', __( 'A term with the name provided already exists.', 'default' ), (int) $found->term_id );
+	}
+
+	/**
+	 * Make term_exists() find a term by the name of any language.
+	 *
+	 * wp_set_object_terms() asks term_exists() before it inserts, so product
+	 * imports that pass a name string attach the existing term.
+	 *
+	 * @param mixed  $value    Result so far (array, ID or null).
+	 * @param mixed  $term     Name, slug or ID that was looked up.
+	 * @param string $taxonomy Taxonomy.
+	 * @param int    $parent   Parent term ID.
+	 * @return mixed
+	 */
+	public function guard_term_exists( $value, $term, $taxonomy = '', $parent = null ) {
+		unset( $parent );
+		if ( ! empty( $value ) || ! is_string( $term ) || '' === trim( $term ) || is_numeric( $term ) || '' === (string) $taxonomy ) {
+			return $value;
+		}
+
+		$found = Term_Index::find( $term, (string) $taxonomy );
+		if ( null === $found ) {
+			return $value;
+		}
+
+		Term_Index::adopt_missing_languages( $found, $term, (string) $taxonomy );
+
+		return array(
+			'term_id'          => (string) (int) $found->term_id,
+			'term_taxonomy_id' => (string) (int) $found->term_taxonomy_id,
+		);
+	}
+
+	/**
+	 * Log a term that is created outside wp-admin in a language other than the main one.
+	 *
+	 * @param string $name     Incoming name.
+	 * @param string $taxonomy Taxonomy.
+	 * @return void
+	 */
+	private function log_foreign_language_insert( $name, $taxonomy ) {
+		if ( ! defined( 'WP_DEBUG' ) || ! WP_DEBUG || ( function_exists( 'is_admin' ) && is_admin() ) ) {
+			return;
+		}
+		$current = Languages::get_current_language();
+		if ( $current !== Languages::get_default_language() ) {
+			error_log( sprintf( 'f2000tr: term "%1$s" (%2$s) is created in "%3$s", not in the main language.', $name, $taxonomy, $current ) ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- debug trace, WP_DEBUG only.
+		}
 	}
 
 	/**
@@ -165,7 +360,7 @@ class Taxonomies_Menus {
 			$auto_derived = '' !== $auto && ( $slug === $auto || 0 === strpos( $slug, $auto . '-' ) );
 			if ( '' === $slug || $auto_derived ) {
 				$name_text = is_string( $merged ) && '' !== $merged ? $merged : $raw;
-				$clean     = (string) Strings::translate( $name_text );
+				$clean     = (string) Strings::translate( $name_text, Languages::get_default_language() ); // The slug comes from the main language, whatever language is being written.
 				if ( '' === trim( $clean ) ) {
 					foreach ( Strings::decode( $name_text ) as $text ) {
 						if ( '' !== trim( (string) $text ) ) {

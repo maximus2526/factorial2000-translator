@@ -253,6 +253,7 @@ namespace F2000TR\Tests {
 			require_once dirname( __DIR__ ) . '/includes/class-strings.php';
 			require_once dirname( __DIR__ ) . '/includes/class-languages.php';
 			require_once dirname( __DIR__ ) . '/includes/class-urls.php';
+			require_once dirname( __DIR__ ) . '/includes/class-term-index.php';
 			require_once dirname( __DIR__ ) . '/includes/class-taxonomies-menus.php';
 
 			$GLOBALS['f2000tr_test_is_admin'] = false;
@@ -541,7 +542,7 @@ namespace F2000TR\Tests {
 
 		/**
 		 * An auto slug derived from the raw tagged name must be recomputed
-		 * from the editing language text.
+		 * from the main language text.
 		 *
 		 * @return void
 		 */
@@ -556,7 +557,7 @@ namespace F2000TR\Tests {
 			$out = $this->tm->save_term( $data, 'category', array() );
 
 			$this->assertSame( '[:en]Hello[:uk]Vitaiu[:]', $out['name'] );
-			$this->assertSame( 'vitaiu', $out['slug'] );
+			$this->assertSame( 'hello', $out['slug'], 'The slug comes from the main language (en here), not the editing one.' );
 		}
 
 		/**
@@ -575,7 +576,7 @@ namespace F2000TR\Tests {
 
 			$out = $this->tm->save_term( $data, 'category', array() );
 
-			$this->assertSame( 'vitaiu', $out['slug'] );
+			$this->assertSame( 'hello', $out['slug'], 'The slug comes from the main language (en here), not the editing one.' );
 		}
 
 		/**

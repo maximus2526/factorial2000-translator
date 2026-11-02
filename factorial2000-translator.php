@@ -32,6 +32,7 @@ foreach ( array(
 	'includes/class-strings.php',
 	'includes/functions.php',
 	'includes/class-posts.php',
+	'includes/class-term-index.php',
 	'includes/class-taxonomies-menus.php',
 	'includes/class-switcher.php',
 	'includes/class-gutenberg.php',
@@ -40,6 +41,7 @@ foreach ( array(
 	'includes/class-exchange.php',
 	'includes/class-prom-keywords.php',
 	'includes/class-cleanup.php',
+	'includes/class-term-dedupe.php',
 ) as $f2000tr_file ) {
 	require_once F2000TR_PATH . $f2000tr_file;
 }
