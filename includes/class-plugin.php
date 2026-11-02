@@ -62,7 +62,7 @@ final class Plugin {
 
 		Urls::init();
 
-		$modules = array( Posts::class, Taxonomies_Menus::class, Gutenberg::class, SEO::class, WooCommerce::class, Exchange::class, Prom_Keywords::class, Cleanup::class );
+		$modules = array( Posts::class, Taxonomies_Menus::class, Gutenberg::class, SEO::class, WooCommerce::class, Exchange::class, Prom_Keywords::class, Marketplace_Fields::class, Cleanup::class );
 		foreach ( $modules as $module ) {
 			if ( class_exists( $module ) ) {
 				new $module();

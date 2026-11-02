@@ -14,7 +14,12 @@ namespace F2000TR;
 defined( 'ABSPATH' ) || exit;
 
 /**
- * Prom_Keywords: product meta box + storage in one tagged meta value.
+ * Prom_Keywords: public API for the Prom.ua keywords meta value.
+ *
+ * A Catalog Sync version with Marketplace_Fields owns the product field and
+ * the import. This class keeps the meta key, the read API and the filters
+ * unchanged, and falls back to the old meta box/storage when an older
+ * Catalog Sync is active.
  */
 class Prom_Keywords {
 
@@ -31,6 +36,13 @@ class Prom_Keywords {
 	 * Register hooks.
 	 */
 	public function __construct() {
+		// A Catalog Sync version with Marketplace_Fields registers the field,
+		// the meta box and the import itself. Older versions keep working
+		// through this fallback.
+		if ( class_exists( 'F2000CS\\Marketplace_Fields' ) ) {
+			return;
+		}
+
 		add_action( 'add_meta_boxes', array( $this, 'add_meta_box' ) );
 		add_action( 'save_post_product', array( $this, 'save' ) );
 		add_action( 'f2000cs_offer_keywords', array( $this, 'import' ), 10, 2 );

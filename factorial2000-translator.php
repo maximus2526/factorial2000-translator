@@ -40,6 +40,7 @@ foreach ( array(
 	'includes/class-woocommerce.php',
 	'includes/class-exchange.php',
 	'includes/class-prom-keywords.php',
+	'includes/class-marketplace-fields.php',
 	'includes/class-cleanup.php',
 	'includes/class-term-dedupe.php',
 ) as $f2000tr_file ) {

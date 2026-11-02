@@ -28,6 +28,7 @@ $GLOBALS['f2000tr_test_is_admin']    = false;
 $GLOBALS['f2000tr_test_did_action']  = 0;
 $GLOBALS['f2000tr_test_redirect']    = null;
 $GLOBALS['f2000tr_test_blocks']      = array();
+$GLOBALS['f2000cs_test_meta_boxes']  = array();
 
 if ( ! function_exists( 'f2000tr_tests_reset' ) ) {
 	/**
@@ -50,6 +51,8 @@ if ( ! function_exists( 'f2000tr_tests_reset' ) ) {
 		$GLOBALS['f2000tr_test_did_action']  = 0;
 		$GLOBALS['f2000tr_test_redirect']    = null;
 		$GLOBALS['f2000tr_test_blocks']      = array();
+		$GLOBALS['f2000tr_test_meta_boxes']  = array();
+		$GLOBALS['f2000cs_test_meta_boxes']  = array();
 		$GLOBALS['post']                     = null;
 		unset( $GLOBALS['f2000tr_test_user_can'] );
 		unset( $GLOBALS['f2000tr_test_queried'] );
@@ -467,6 +470,22 @@ if ( ! function_exists( 'wp_verify_nonce' ) ) {
 if ( ! function_exists( 'wp_create_nonce' ) ) {
 	function wp_create_nonce( $action = -1 ) {
 		return 'test-nonce';
+	}
+}
+
+if ( ! function_exists( 'add_meta_box' ) ) {
+	function add_meta_box( $id, $title, $callback, $screen = null, $context = 'advanced', $priority = 'default', $args = null ) {
+		$GLOBALS['f2000tr_test_meta_boxes'][ $id ]        = $screen;
+		$GLOBALS['f2000tr_admin_test_meta_boxes'][]       = array( $id, $title, $screen, $context );
+		$GLOBALS['f2000cs_test_meta_boxes'][ $id ]        = array(
+			'title'    => $title,
+			'callback' => $callback,
+			'screen'   => $screen,
+			'context'  => $context,
+			'priority' => $priority,
+			'args'     => $args,
+		);
+		return true;
 	}
 }
 

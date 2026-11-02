@@ -161,7 +161,13 @@ namespace F2000TR\Tests {
 
 		public function test_import_is_hooked_and_ignored_when_disabled(): void {
 			$box = new Prom_Keywords();
-			$this->assertSame( array( $box, 'import' ), $GLOBALS['f2000tr_test_hooks']['action']['f2000cs_offer_keywords'][0]['cb'] );
+
+			if ( class_exists( 'F2000CS\\Marketplace_Fields' ) ) {
+				// A Catalog Sync with Marketplace_Fields owns the import action.
+				$this->assertArrayNotHasKey( 'f2000cs_offer_keywords', $GLOBALS['f2000tr_test_hooks']['action'] );
+			} else {
+				$this->assertSame( array( $box, 'import' ), $GLOBALS['f2000tr_test_hooks']['action']['f2000cs_offer_keywords'][0]['cb'] );
+			}
 
 			\f2000tr_tests_reset(); // Drops the "enabled" filter; Catalog Sync is not active in tests.
 			$box->import( 13, array( 'uk' => 'чохол' ) );
