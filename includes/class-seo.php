@@ -72,9 +72,11 @@ class SEO {
 	/**
 	 * Whether an object has text in a language.
 	 *
-	 * The main language always counts. Posts of translatable types and terms
-	 * count when the title, content/excerpt or name/description has text in
-	 * that language; anything else (archives, users, other types) always counts.
+	 * The main language always counts. Posts of enabled types and terms (when
+	 * term translation is enabled) count when the title, content/excerpt or
+	 * name/description has text in that language; posts outside
+	 * Languages::post_types() and terms when disabled count as untranslated
+	 * (`false`); anything else (archives, users) counts as translated.
 	 *
 	 * @param mixed  $object \WP_Post, \WP_Term or anything else.
 	 * @param string $code   Language code.
@@ -84,6 +86,18 @@ class SEO {
 		$code = (string) $code;
 		if ( '' === $code || Languages::get_default_language() === $code ) {
 			return true;
+		}
+
+		if ( $object instanceof \WP_Post && ! in_array( $object->post_type, Languages::post_types(), true ) ) {
+			return false;
+		}
+		if ( is_object( $object ) && ! ( $object instanceof \WP_Post ) && ! empty( $object->post_type ) && isset( $object->ID ) ) {
+			if ( ! in_array( (string) $object->post_type, Languages::post_types(), true ) ) {
+				return false;
+			}
+		}
+		if ( $object instanceof \WP_Term && Languages::SWITCH_OFF === get_option( 'f2000tr_translate_terms', Languages::SWITCH_ON ) ) {
+			return false;
 		}
 
 		$texts = self::raw_texts( $object );
@@ -369,12 +383,21 @@ class SEO {
 	 * @return mixed Same shape as received.
 	 */
 	public function sitemap_entry( $url, $type = null, $object = null ) {
-		unset( $type );
-
 		if ( is_array( $url ) && isset( $url['loc'] ) && is_string( $url['loc'] ) && '' !== $url['loc'] ) {
 			$url['loc'] = Urls::translate_url( $url['loc'] );
 			// Remembered for sitemap_url_output(), which only gets the entry array.
 			if ( is_object( $object ) ) {
+				if ( 'post' === $type && ! ( $object instanceof \WP_Post ) && ! empty( $object->ID ) && function_exists( 'get_post' ) ) {
+					$resolved = get_post( (int) $object->ID );
+					if ( $resolved instanceof \WP_Post ) {
+						$object = $resolved;
+					}
+				} elseif ( 'term' === $type && ! ( $object instanceof \WP_Term ) && ! empty( $object->term_id ) && function_exists( 'get_term' ) ) {
+					$resolved = get_term( (int) $object->term_id );
+					if ( $resolved instanceof \WP_Term ) {
+						$object = $resolved;
+					}
+				}
 				self::$sitemap_objects[ $url['loc'] ] = $object;
 			}
 		}
@@ -413,6 +436,32 @@ class SEO {
 		unset( self::$sitemap_objects[ $loc ] );
 
 		$plain = html_entity_decode( $found[1], ENT_QUOTES | ENT_XML1, 'UTF-8' );
+		if ( null === $object ) {
+			$is_shop = function_exists( 'wc_get_page_id' )
+				&& (int) wc_get_page_id( 'shop' ) > 0
+				&& in_array( 'product', Languages::post_types(), true )
+				&& function_exists( 'get_permalink' )
+				&& rtrim( $plain, '/' ) === rtrim( (string) get_permalink( (int) wc_get_page_id( 'shop' ) ), '/' );
+
+			if ( ! $is_shop ) {
+				if (
+					rtrim( $plain, '/' ) === rtrim( (string) get_option( 'home' ), '/' )
+					&& 'page' === get_option( 'show_on_front' )
+					&& (int) get_option( 'page_on_front' ) > 0
+					&& function_exists( 'get_post' )
+				) {
+					$object = get_post( (int) get_option( 'page_on_front' ) );
+				} elseif ( function_exists( 'url_to_postid' ) && function_exists( 'get_post' ) ) {
+					$pid = (int) url_to_postid( $plain );
+					if ( $pid > 0 ) {
+						$object = get_post( $pid );
+					}
+				}
+				if ( ! ( $object instanceof \WP_Post ) && ! ( $object instanceof \WP_Term ) ) {
+					return $output;
+				}
+			}
+		}
 		$links = $this->alternates( $plain, $object );
 		if ( count( $links ) < 3 ) { // One language plus x-default.
 			return $output;

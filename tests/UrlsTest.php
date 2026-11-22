@@ -365,6 +365,25 @@ class UrlsTest extends TestCase {
 		$this->assertArrayNotHasKey( Languages::QUERY_PUBLIC, $wp->query_vars );
 	}
 
+	public function test_parse_request_preserves_static_front_page_for_prefixed_root() {
+		update_option( 'show_on_front', 'page' );
+		update_option( 'page_on_front', 42 );
+
+		$_SERVER['REQUEST_URI'] = '/uk/';
+		$wp                     = new \stdClass();
+		$wp->query_vars         = array();
+		Urls::parse_request( $wp );
+		$this->assertSame( 42, $wp->query_vars['page_id'] );
+		$this->assertSame( 'uk', $wp->query_vars[ Languages::QUERY_PUBLIC ] );
+
+		$_SERVER['REQUEST_URI'] = '/uk/about/';
+		$wp2                    = new \stdClass();
+		$wp2->query_vars        = array( 'pagename' => 'about' );
+		Urls::parse_request( $wp2 );
+		$this->assertArrayNotHasKey( 'page_id', $wp2->query_vars );
+		$this->assertSame( 'uk', $wp2->query_vars[ Languages::QUERY_PUBLIC ] );
+	}
+
 	public function test_translate_url_filter_can_override_result() {
 		$forced = 'https://example.test/forced-target/';
 		add_filter(

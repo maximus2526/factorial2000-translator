@@ -490,7 +490,37 @@ namespace F2000TR\Tests {
 		public function test_is_translated_ignores_unjudged_objects(): void {
 			$this->assertTrue( SEO::is_translated( null, 'uk' ) );
 			$this->assertTrue( SEO::is_translated( new \stdClass(), 'uk' ) );
-			$this->assertTrue( SEO::is_translated( $this->post( '[:en]Hello[:]', '', 'attachment' ), 'uk' ), 'Untranslatable post types are not judged.' );
+		}
+
+		public function test_untranslatable_post_type_is_not_translated(): void {
+			\update_option( 'f2000tr_post_types', array( 'product' ) );
+
+			$this->assertFalse( SEO::is_translated( $this->post( '[:en]Hello[:uk]Привіт[:]', '', 'post' ), 'uk' ) );
+			$this->assertFalse( SEO::is_translated( $this->post( '[:en]Page[:uk]Сторінка[:]', '', 'page' ), 'uk' ) );
+			$this->assertFalse( SEO::is_translated( $this->post( '[:en]Media[:uk]Медіа[:]', '', 'attachment' ), 'uk' ) );
+
+			$this->assertTrue( SEO::is_translated( $this->post( '[:en]Hello[:]', '', 'post' ), 'en' ), 'The main language always counts.' );
+
+			$product = $this->post( '[:en]Pads[:uk]Наколінники[:]', '[:en]Body[:uk]Тіло[:]', 'product' );
+			$this->assertTrue( SEO::is_translated( $product, 'uk' ) );
+
+			$post = $this->post( '[:en]Hello[:uk]Привіт[:]', '', 'post' );
+			$this->assertSame( array(), $this->seo()->alternates( 'https://example.test/hello/', $post ) );
+
+			$seo   = $this->seo();
+			$entry = $seo->sitemap_entry( array( 'loc' => 'https://example.test/hello/' ), 'post', $post );
+			$xml   = $this->entry_xml( $entry['loc'] );
+			$this->assertSame( $xml, $seo->sitemap_url_output( $xml, $entry ) );
+
+			$raw_row = (object) array(
+				'ID'         => 999,
+				'post_type'  => 'post',
+				'post_title' => '[:en]Hello[:uk]Привіт[:]',
+			);
+			$this->assertFalse( SEO::is_translated( $raw_row, 'uk' ) );
+			$raw_entry = $seo->sitemap_entry( array( 'loc' => 'https://example.test/raw-post/' ), 'post', $raw_row );
+			$raw_xml   = $this->entry_xml( $raw_entry['loc'] );
+			$this->assertSame( $raw_xml, $seo->sitemap_url_output( $raw_xml, $raw_entry ) );
 		}
 
 		public function test_alternates_leave_out_untranslated_languages(): void {

@@ -223,6 +223,17 @@ class Urls {
 		}
 
 		if ( '' !== $code ) {
+			$other_vars = array_diff(
+				array_keys( is_array( $wp->query_vars ) ? $wp->query_vars : array() ),
+				array( Languages::QUERY_PUBLIC )
+			);
+			if (
+				empty( $other_vars )
+				&& 'page' === get_option( 'show_on_front' )
+				&& (int) get_option( 'page_on_front' ) > 0
+			) {
+				$wp->query_vars['page_id'] = (int) get_option( 'page_on_front' );
+			}
 			$wp->query_vars[ Languages::QUERY_PUBLIC ] = $code;
 		}
 	}
