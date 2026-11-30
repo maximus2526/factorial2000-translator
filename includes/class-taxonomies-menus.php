@@ -242,9 +242,16 @@ class Taxonomies_Menus {
 		if ( ! $term instanceof \WP_Term ) {
 			return $term;
 		}
-		$term       = clone $term;
-		$term->name = self::display( $term->name );
-		if ( isset( $term->description ) ) {
+		$has_name_tag = is_string( $term->name ) && false !== strpos( $term->name, '[:' );
+		$has_desc_tag = isset( $term->description ) && is_string( $term->description ) && false !== strpos( $term->description, '[:' );
+		if ( ! $has_name_tag && ! $has_desc_tag ) {
+			return $term;
+		}
+		$term = clone $term;
+		if ( $has_name_tag ) {
+			$term->name = self::display( $term->name );
+		}
+		if ( $has_desc_tag ) {
 			$term->description = self::display( $term->description );
 		}
 		return $term;

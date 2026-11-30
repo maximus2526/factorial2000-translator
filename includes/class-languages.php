@@ -302,14 +302,13 @@ class Languages {
 	 * @return array<string, array{name: string, locale: string}>
 	 */
 	public static function get_languages() {
-		static $cache_key = null, $cached = array();
+		static $last_stored = null, $cached = array();
 
 		$stored = get_option( self::OPTION_LANGUAGES, array() );
-		$key    = md5( serialize( $stored ) ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize -- cache key only.
 
-		if ( $key !== $cache_key ) {
-			$cached    = self::active_from_stored( $stored );
-			$cache_key = $key;
+		if ( $stored !== $last_stored ) {
+			$cached      = self::active_from_stored( $stored );
+			$last_stored = $stored;
 			if ( empty( $cached ) ) {
 				$cached = self::active_from_stored( array( self::BASE_CODE => self::catalog_row( self::BASE_CODE ) ) );
 			}

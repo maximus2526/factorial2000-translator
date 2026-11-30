@@ -136,7 +136,19 @@ class Urls {
 			return (string) $url;
 		}
 
-		return self::translate_url( (string) $url );
+		$url = (string) $url;
+		static $cache = array();
+		$key = Languages::get_current_language() . '|' . (int) self::is_prefix_forced() . '|' . $url;
+		if ( isset( $cache[ $key ] ) ) {
+			return $cache[ $key ];
+		}
+
+		$translated = self::translate_url( $url );
+		if ( count( $cache ) < 1000 ) {
+			$cache[ $key ] = $translated;
+		}
+
+		return $translated;
 	}
 
 	/**
